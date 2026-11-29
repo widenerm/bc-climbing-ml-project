@@ -12,8 +12,10 @@ DATA = Path(__file__).resolve().parent / "data"
 COLUMNS = ["date", "academic_year", "recorded_checkins", "academic_break", "break_types"]
 DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 LAG_DAYS = 364  # 52 weeks earlier: the same weekday at about the same point last year
+WEEK_LAG_DAYS = 7  # the same weekday one week earlier
 ROLLING_DAYS = 5  # previous recorded dates averaged; removed dates are skipped
 MIN_BREAK_DAYS = 5  # a break type gets its own feature only with this many training dates
+FINALS_DAYS = 7  # the last days of each term, approximating the exam period
 
 
 def load(name):
@@ -35,30 +37,55 @@ def load(name):
     return rows
 
 
-def history(rows):
-    """Map each date to past-only features: visits LAG_DAYS earlier and the recent average."""
+def load_terms():
+    """Read term dates as (start, end) pairs; dates outside every term are between terms."""
+    with (DATA / "terms.csv").open(newline="", encoding="utf-8") as stream:
+        reader = csv.DictReader(stream)
+        if reader.fieldnames != ["term", "start", "end"]:
+            raise ValueError("Unexpected columns in terms.csv")
+        terms = [(date.fromisoformat(row["start"]), date.fromisoformat(row["end"])) for row in reader]
+    if not terms or any(start > end for start, end in terms) or any(
+        previous[1] >= current[0] for previous, current in zip(terms, terms[1:])
+    ):
+        raise ValueError("Terms in terms.csv must be ordered and nonoverlapping")
+    return terms
+
+
+def history(rows, terms):
+    """Map each date to calendar features and past-only visit features."""
     visits_by_day = {day: visits for day, visits, *_ in rows}
     features = {}
     for index, (day, *_) in enumerate(rows):
         recent = [visits for _, visits, *_ in rows[max(0, index - ROLLING_DAYS):index]]
-        features[day] = (
-            visits_by_day.get(day - timedelta(days=LAG_DAYS)),
-            sum(recent) / len(recent) if len(recent) == ROLLING_DAYS else None,
-        )
+        term = next(((start, end) for start, end in terms if start <= day <= end), None)
+        features[day] = {
+            "lag": visits_by_day.get(day - timedelta(days=LAG_DAYS)),
+            "week_lag": visits_by_day.get(day - timedelta(days=WEEK_LAG_DAYS)),
+            "rolling": sum(recent) / len(recent) if len(recent) == ROLLING_DAYS else None,
+            "spring": term is not None and term[0].month < 6,
+            "term_weeks": 0.0 if term is None else (day - term[0]).days / 7,
+            "finals": term is not None and (term[1] - day).days < FINALS_DAYS,
+        }
     return features
 
 
 def design(row, features, break_types):
     day, _, on_break, break_type = row
-    lag, rolling = features[day]
+    known = features[day]
+    lag, week_lag = known["lag"], known["week_lag"]
     return {
         "intercept (Monday, no break)": 1.0,
         **{f"weekday: {DAY_NAMES[weekday]}": float(day.weekday() == weekday) for weekday in range(1, 7)},
         "academic break": float(on_break),
         **{f"break type: {kind}": float(break_type == kind) for kind in break_types},
+        "spring term": float(known["spring"]),
+        "weeks into term": known["term_weeks"],
+        f"last {FINALS_DAYS} days of term": float(known["finals"]),
         f"visits {LAG_DAYS} days earlier": 0.0 if lag is None else lag,
         f"no record {LAG_DAYS} days earlier": float(lag is None),
-        f"previous {ROLLING_DAYS}-date average": rolling,
+        f"visits {WEEK_LAG_DAYS} days earlier": 0.0 if week_lag is None else week_lag,
+        f"no record {WEEK_LAG_DAYS} days earlier": float(week_lag is None),
+        f"previous {ROLLING_DAYS}-date average": known["rolling"],
     }
 
 
@@ -87,7 +114,7 @@ def fit_regression(training, features):
     """Ordinary least squares on the design features; returns names, coefficients, predictor."""
     counts = Counter(break_type for _, _, on_break, break_type in training if on_break)
     break_types = sorted(kind for kind, count in counts.items() if count >= MIN_BREAK_DAYS)
-    usable = [row for row in training if features[row[0]][1] is not None]
+    usable = [row for row in training if features[row[0]]["rolling"] is not None]
     names = list(design(usable[0], features, break_types))
     matrix = [list(design(row, features, break_types).values()) for row in usable]
     targets = [row[1] for row in usable]
@@ -131,9 +158,10 @@ def main():
     train, validation, test = (load(name) for name in ("train", "validation", "test"))
     if not (train[-1][0] < validation[0][0] < validation[-1][0] < test[0][0]):
         raise ValueError("Splits must be chronological and nonoverlapping")
-    # Each feature looks only at dates before the one being predicted, so the
-    # combined series supports one-day-ahead forecasts across split boundaries.
-    features = history(train + validation + test)
+    # Visit features look only at dates before the one being predicted and term
+    # features come from the calendar, so the combined series supports
+    # one-day-ahead forecasts across split boundaries.
+    features = history(train + validation + test, load_terms())
     print("Split                Days  Weekday MAE  Weekday RMSE  Feature MAE  Feature RMSE  Constant MAE")
     fitted = []
     for label, training, target in (
