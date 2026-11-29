@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
-"""Weekday-only linear regression baseline for daily recorded wall visits."""
+"""Weekday baseline and a feature regression for daily recorded wall visits."""
 
 import csv
-from collections import defaultdict
-from datetime import date
+from collections import Counter, defaultdict
+from datetime import date, timedelta
 from math import sqrt
 from pathlib import Path
 
 
 DATA = Path(__file__).resolve().parent / "data"
 COLUMNS = ["date", "academic_year", "recorded_checkins", "academic_break", "break_types"]
+DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+LAG_DAYS = 364  # 52 weeks earlier: the same weekday at about the same point last year
+ROLLING_DAYS = 5  # previous recorded dates averaged; removed dates are skipped
+MIN_BREAK_DAYS = 5  # a break type gets its own feature only with this many training dates
 
 
 def load(name):
@@ -22,47 +26,129 @@ def load(name):
             day, visits = date.fromisoformat(row["date"]), int(row["recorded_checkins"])
             if visits < 0:
                 raise ValueError(f"Negative count on {day}")
-            rows.append((day, visits))
-    dates = [day for day, _ in rows]
+            if row["academic_break"] not in ("0", "1"):
+                raise ValueError(f"Break flag on {day} must be 0 or 1")
+            rows.append((day, visits, row["academic_break"] == "1", row["break_types"]))
+    dates = [row[0] for row in rows]
     if not rows or dates != sorted(set(dates)):
         raise ValueError(f"Dates in {name}.csv must be unique and ordered")
     return rows
 
 
+def history(rows):
+    """Map each date to past-only features: visits LAG_DAYS earlier and the recent average."""
+    visits_by_day = {day: visits for day, visits, *_ in rows}
+    features = {}
+    for index, (day, *_) in enumerate(rows):
+        recent = [visits for _, visits, *_ in rows[max(0, index - ROLLING_DAYS):index]]
+        features[day] = (
+            visits_by_day.get(day - timedelta(days=LAG_DAYS)),
+            sum(recent) / len(recent) if len(recent) == ROLLING_DAYS else None,
+        )
+    return features
+
+
+def design(row, features, break_types):
+    day, _, on_break, break_type = row
+    lag, rolling = features[day]
+    return {
+        "intercept (Monday, no break)": 1.0,
+        **{f"weekday: {DAY_NAMES[weekday]}": float(day.weekday() == weekday) for weekday in range(1, 7)},
+        "academic break": float(on_break),
+        **{f"break type: {kind}": float(break_type == kind) for kind in break_types},
+        f"visits {LAG_DAYS} days earlier": 0.0 if lag is None else lag,
+        f"no record {LAG_DAYS} days earlier": float(lag is None),
+        f"previous {ROLLING_DAYS}-date average": rolling,
+    }
+
+
+def solve(matrix, vector):
+    """Solve a small linear system by Gaussian elimination with partial pivoting."""
+    size = len(vector)
+    rows = [list(matrix[i]) + [vector[i]] for i in range(size)]
+    tolerance = 1e-10 * max(abs(matrix[i][i]) for i in range(size))
+    for column in range(size):
+        pivot = max(range(column, size), key=lambda r: abs(rows[r][column]))
+        if abs(rows[pivot][column]) <= tolerance:
+            raise ValueError("Features are collinear, so the regression has no unique fit")
+        rows[column], rows[pivot] = rows[pivot], rows[column]
+        for r in range(column + 1, size):
+            factor = rows[r][column] / rows[column][column]
+            for c in range(column, size + 1):
+                rows[r][c] -= factor * rows[column][c]
+    solution = [0.0] * size
+    for r in reversed(range(size)):
+        known = sum(rows[r][c] * solution[c] for c in range(r + 1, size))
+        solution[r] = (rows[r][size] - known) / rows[r][r]
+    return solution
+
+
+def fit_regression(training, features):
+    """Ordinary least squares on the design features; returns names, coefficients, predictor."""
+    counts = Counter(break_type for _, _, on_break, break_type in training if on_break)
+    break_types = sorted(kind for kind, count in counts.items() if count >= MIN_BREAK_DAYS)
+    usable = [row for row in training if features[row[0]][1] is not None]
+    names = list(design(usable[0], features, break_types))
+    matrix = [list(design(row, features, break_types).values()) for row in usable]
+    targets = [row[1] for row in usable]
+    gram = [[sum(x[i] * x[j] for x in matrix) for j in range(len(names))] for i in range(len(names))]
+    moments = [sum(x[i] * y for x, y in zip(matrix, targets)) for i in range(len(names))]
+    coefficients = solve(gram, moments)
+
+    def predict(row):
+        values = design(row, features, break_types).values()
+        return sum(weight * value for weight, value in zip(coefficients, values))
+
+    return names, coefficients, predict
+
+
 def fit(rows):
     by_weekday = defaultdict(list)
-    for day, visits in rows:
+    for day, visits, *_ in rows:
         by_weekday[day.weekday()].append(visits)
     if len(by_weekday) != 7:
         raise ValueError("Training rows must include all seven weekdays")
     weekday_means = {day: sum(values) / len(values) for day, values in by_weekday.items()}
-    overall_mean = sum(visits for _, visits in rows) / len(rows)
+    overall_mean = sum(row[1] for row in rows) / len(rows)
     return weekday_means, overall_mean
 
 
 def metrics(target, predict):
-    errors = [predict(day) - visits for day, visits in target]
+    errors = [predict(row) - row[1] for row in target]
     return sum(map(abs, errors)) / len(errors), sqrt(sum(error ** 2 for error in errors) / len(errors))
 
 
-def evaluate(training, target):
+def evaluate(training, target, features):
     weekday_means, overall_mean = fit(training)
-    weekday_mae, weekday_rmse = metrics(target, lambda day: weekday_means[day.weekday()])
-    constant_mae, _ = metrics(target, lambda day: overall_mean)
-    return weekday_mae, weekday_rmse, constant_mae
+    weekday_mae, weekday_rmse = metrics(target, lambda row: weekday_means[row[0].weekday()])
+    constant_mae, _ = metrics(target, lambda row: overall_mean)
+    names, coefficients, predict = fit_regression(training, features)
+    feature_mae, feature_rmse = metrics(target, predict)
+    return (weekday_mae, weekday_rmse, feature_mae, feature_rmse, constant_mae), names, coefficients
 
 
 def main():
     train, validation, test = (load(name) for name in ("train", "validation", "test"))
     if not (train[-1][0] < validation[0][0] < validation[-1][0] < test[0][0]):
         raise ValueError("Splits must be chronological and nonoverlapping")
-    print("Split                Days  Weekday MAE  Weekday RMSE  Constant MAE")
+    # Each feature looks only at dates before the one being predicted, so the
+    # combined series supports one-day-ahead forecasts across split boundaries.
+    features = history(train + validation + test)
+    print("Split                Days  Weekday MAE  Weekday RMSE  Feature MAE  Feature RMSE  Constant MAE")
+    fitted = []
     for label, training, target in (
         ("Validation", train, validation),
         ("Exploratory test", train + validation, test),
     ):
-        mae, rmse, constant_mae = evaluate(training, target)
-        print(f"{label:<20} {len(target):>4}  {mae:>11.2f}  {rmse:>12.2f}  {constant_mae:>12.2f}")
+        scores, names, coefficients = evaluate(training, target, features)
+        fitted.append((label, names, coefficients))
+        print(f"{label:<20} {len(target):>4}" + "".join(
+            f"  {score:>{width}.2f}" for score, width in zip(scores, (11, 12, 11, 12, 12))
+        ))
+    for label, names, coefficients in fitted:
+        print(f"\nFeature regression coefficients ({label.lower()} fit)")
+        for name, coefficient in zip(names, coefficients):
+            print(f"  {name:<34} {coefficient:>8.2f}")
 
 
 if __name__ == "__main__":
