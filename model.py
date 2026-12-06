@@ -1,14 +1,22 @@
-#!/usr/bin/env python3
-"""Weekday baseline and a feature regression for daily recorded wall visits."""
+"""Weekday baseline and a feature regression for daily recorded wall visits,
+with per-feature explanations of the regression: SHAP plots, standardized effects,
+permutation importance and drop-feature refits."""
 
 import csv
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from datetime import date, timedelta
 from math import sqrt
 from pathlib import Path
+from typing import Callable
+
+import matplotlib.pyplot as plt
+import numpy as np
+import shap
 
 
 DATA = Path(__file__).resolve().parent / "data"
+REPORT = Path(__file__).resolve().parent / "explainability_results.md"
 COLUMNS = ["date", "academic_year", "recorded_checkins", "academic_break", "break_types"]
 DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 LAG_DAYS = 364  # 52 weeks earlier: the same weekday at about the same point last year
@@ -16,6 +24,8 @@ WEEK_LAG_DAYS = 7  # the same weekday one week earlier
 ROLLING_DAYS = 5  # previous recorded dates averaged; removed dates are skipped
 MIN_BREAK_DAYS = 5  # a break type gets its own feature only with this many training dates
 FINALS_DAYS = 7  # the last days of each term, approximating the exam period
+LOCAL_EXAMPLES = 2  # number of worst-predicted dates explained one by one
+PERMUTATION_REPEATS = 30  # shuffles per feature in permutation importance
 
 
 def load(name):
@@ -110,23 +120,51 @@ def solve(matrix, vector):
     return solution
 
 
-def fit_regression(training, features):
-    """Ordinary least squares on the design features; returns names, coefficients, predictor."""
+@dataclass
+class Model:
+    """A fitted regression: feature names, coefficients and the training design matrix."""
+    names: list  # feature names, excluding the intercept
+    intercept: float
+    coefficients: "np.ndarray"  # one per name
+    background: "np.ndarray"  # training design matrix without the intercept column
+    build: Callable  # rows -> design matrix without the intercept column
+
+    def predict_matrix(self, matrix):
+        return self.intercept + matrix @ self.coefficients
+
+    def predict(self, row):
+        return float(self.predict_matrix(self.build([row]))[0])
+
+
+def fit_regression(training, features, drop=frozenset()):
+    """Ordinary least squares on the design features.
+
+    `drop` names features to leave out; it supports the drop-feature report. Training
+    rows are chosen before dropping, so every variant fits the same dates.
+    """
     counts = Counter(break_type for _, _, on_break, break_type in training if on_break)
     break_types = sorted(kind for kind, count in counts.items() if count >= MIN_BREAK_DAYS)
     usable = [row for row in training if features[row[0]]["rolling"] is not None]
-    names = list(design(usable[0], features, break_types))
-    matrix = [list(design(row, features, break_types).values()) for row in usable]
+    all_names = list(design(usable[0], features, break_types))
+    # The intercept is the first design column and is always kept. SHAP takes it
+    # separately, so the explained matrix leaves it out.
+    keep = [0] + [i for i, name in enumerate(all_names) if i and name not in drop]
+    names = [all_names[i] for i in keep]
+
+    def vectors(rows):
+        return [[values[i] for i in keep] for values in (list(design(r, features, break_types).values()) for r in rows)]
+
+    matrix = vectors(usable)
     targets = [row[1] for row in usable]
-    gram = [[sum(x[i] * x[j] for x in matrix) for j in range(len(names))] for i in range(len(names))]
-    moments = [sum(x[i] * y for x, y in zip(matrix, targets)) for i in range(len(names))]
+    size = len(names)
+    gram = [[sum(x[i] * x[j] for x in matrix) for j in range(size)] for i in range(size)]
+    moments = [sum(x[i] * y for x, y in zip(matrix, targets)) for i in range(size)]
     coefficients = solve(gram, moments)
 
-    def predict(row):
-        values = design(row, features, break_types).values()
-        return sum(weight * value for weight, value in zip(coefficients, values))
+    def build(rows):
+        return np.array(vectors(rows))[:, 1:]
 
-    return names, coefficients, predict
+    return Model(names[1:], coefficients[0], np.array(coefficients[1:]), build(usable), build)
 
 
 def fit(rows):
@@ -149,9 +187,146 @@ def evaluate(training, target, features):
     weekday_means, overall_mean = fit(training)
     weekday_mae, weekday_rmse = metrics(target, lambda row: weekday_means[row[0].weekday()])
     constant_mae, _ = metrics(target, lambda row: overall_mean)
-    names, coefficients, predict = fit_regression(training, features)
-    feature_mae, feature_rmse = metrics(target, predict)
-    return (weekday_mae, weekday_rmse, feature_mae, feature_rmse, constant_mae), names, coefficients
+    model = fit_regression(training, features)
+    feature_mae, feature_rmse = metrics(target, model.predict)
+    return (weekday_mae, weekday_rmse, feature_mae, feature_rmse, constant_mae), model
+
+
+# ---------------------------------------------------------------- adding explainability
+
+def standardized_effects(model):
+    """Coefficient times training standard deviation: the change in predicted visits
+    for a one-standard-deviation increase, which makes features on different scales
+    comparable (raw coefficients are not)."""
+    return model.coefficients * model.background.std(axis=0)
+
+
+def shap_explanation(model, target):
+    """SHAP values on the target rows, one column per feature.
+
+    LinearExplainer takes the (coefficients, intercept) pair directly, so each value
+    is the exact Shapley value coefficient * (x - background mean) in visits. The
+    background is every usable training row: shap's Independent masker keeps only
+    100 sampled rows by default, so max_samples is set to the full row count.
+    """
+    masker = shap.maskers.Independent(model.background, max_samples=len(model.background))
+    explainer = shap.LinearExplainer((model.coefficients, model.intercept), masker)
+    baseline = float(np.ravel(explainer.expected_value)[0])
+    full_baseline = float(model.predict_matrix(model.background).mean())
+    if not np.isclose(baseline, full_baseline):
+        raise ValueError(
+            f"SHAP baseline {baseline:.4f} differs from the mean prediction over all "
+            f"{len(model.background)} training rows ({full_baseline:.4f}); the background was sampled"
+        )
+    data = model.build(target)
+    return shap.Explanation(
+        values=explainer.shap_values(data),
+        base_values=np.full(len(target), baseline),
+        data=data,
+        feature_names=model.names,
+    )
+
+
+def permutation_importance(model, target, repeats=PERMUTATION_REPEATS, seed=0):
+    """Increase in MAE on the target rows when one feature's values are shuffled across
+    dates. Needs no refit: it measures how much the fitted model leans on the feature."""
+    rng = np.random.default_rng(seed)
+    matrix = model.build(target)
+    actual = np.array([row[1] for row in target])
+
+    def mae(values):
+        return np.abs(model.predict_matrix(values) - actual).mean()
+
+    base = mae(matrix)
+    increases = np.zeros(len(model.names))
+    for column in range(len(model.names)):
+        for _ in range(repeats):
+            shuffled = matrix.copy()
+            shuffled[:, column] = matrix[rng.permutation(len(matrix)), column]
+            increases[column] += (mae(shuffled) - base) / repeats
+    return increases
+
+
+def drop_feature_importance(training, target, features, full_mae):
+    """Refit without each feature and report the change in target MAE. Unlike
+    permutation importance, the other features get to compensate. Dropping a dummy
+    merges its category into the reference category (Monday, no break type)."""
+    names = fit_regression(training, features).names
+    return np.array([
+        metrics(target, fit_regression(training, features, drop=frozenset({name})).predict)[0] - full_mae
+        for name in names
+    ])
+
+
+TABLE_HEADER = ["Feature", "Std. effect", "Mean abs SHAP", "Perm. +MAE", "Drop +MAE"]
+TABLE_NOTES = [
+    "**Std. effect:** change in predicted visits per +1 standard deviation of the feature.",
+    "**Mean abs SHAP:** average size of the feature's push on a prediction, in visits.",
+    "**Perm. +MAE:** how much the target MAE rises when the feature is shuffled across dates.",
+    "**Drop +MAE:** how much the target MAE rises when the model is refit without the feature.",
+]
+
+
+def explanation_rows(training, target, features, model, explanation, full_mae):
+    """One row per feature (name plus the four importance numbers), sorted by mean absolute SHAP value."""
+    effects = standardized_effects(model)
+    mean_abs_shap = np.abs(explanation.values).mean(axis=0)
+    permutation = permutation_importance(model, target)
+    dropped = drop_feature_importance(training, target, features, full_mae)
+    order = np.argsort(-mean_abs_shap)
+    return [
+        (model.names[i], effects[i], mean_abs_shap[i], permutation[i], dropped[i]) for i in order
+    ]
+
+
+def print_tables(label, target, full_mae, rows):
+    print(f"\n=== Explanations ({label.lower()} fit, {len(target)} target days, MAE {full_mae:.2f} visits) ===")
+    print(f"  {'Feature':<34} {'Std. effect':>11} {'Mean |SHAP|':>11} {'Perm. +MAE':>10} {'Drop +MAE':>10}")
+    for name, effect, shap_size, permuted, dropped in rows:
+        print(f"  {name:<34} {effect:>+11.2f} {shap_size:>11.2f} {permuted:>10.2f} {dropped:>10.2f}")
+    for note in TABLE_NOTES:
+        print("  " + note.replace("**", ""))
+
+
+def write_report(path, results):
+    """Write each fit's coefficients and explainability table to a markdown file."""
+    lines = ["# Feature regression explainability", ""]
+    for label, target_days, mae, model, rows in results:
+        lines += [f"## {label}", "", f"Target days: {target_days}. Feature regression MAE: {mae:.2f} visits.", ""]
+        lines += ["### Coefficients", "", "| Feature | Coefficient |", "|---|---:|"]
+        lines.append(f"| intercept (Monday, no break) | {model.intercept:.2f} |")
+        lines += [f"| {name} | {coefficient:.2f} |" for name, coefficient in zip(model.names, model.coefficients)]
+        lines += ["", "### Explainability (sorted by mean absolute SHAP value)", ""]
+        lines += ["| " + " | ".join(TABLE_HEADER) + " |", "|---|---:|---:|---:|---:|"]
+        lines += [
+            f"| {name} | {effect:+.2f} | {shap_size:.2f} | {permuted:.2f} | {dropped:.2f} |"
+            for name, effect, shap_size, permuted, dropped in rows
+        ]
+        lines += [""] + [f"- {note}" for note in TABLE_NOTES] + [""]
+    path.write_text("\n".join(lines), encoding="utf-8")
+
+
+def finish(title, width=11, features=17):
+    """Title, resize and display the current SHAP figure."""
+    plt.gcf().set_size_inches(width, 0.4 * features + 2)
+    plt.title(title)
+    plt.tight_layout()
+    plt.show()
+
+
+def show_plots(label, target, model, explanation):
+    """Display a beeswarm, a bar chart and waterfalls for the worst-predicted dates."""
+    count = len(model.names)
+    shap.plots.beeswarm(explanation, max_display=count, show=False)
+    finish(f"SHAP values by feature ({label.lower()} fit)", features=count)
+    shap.plots.bar(explanation, max_display=count, show=False)
+    finish(f"Mean |SHAP| by feature ({label.lower()} fit)", features=count)
+    errors = [model.predict(row) - row[1] for row in target]
+    for index in sorted(range(len(target)), key=lambda i: -abs(errors[i]))[:LOCAL_EXAMPLES]:
+        day, actual, *_ = target[index]
+        shap.plots.waterfall(explanation[index], max_display=12, show=False)
+        finish(f"{day} ({DAY_NAMES[day.weekday()]}): actual {actual}, predicted {actual + errors[index]:.1f}",
+               features=12)
 
 
 def main():
@@ -168,15 +343,27 @@ def main():
         ("Validation", train, validation),
         ("Exploratory test", train + validation, test),
     ):
-        scores, names, coefficients = evaluate(training, target, features)
-        fitted.append((label, names, coefficients))
+        scores, model = evaluate(training, target, features)
+        fitted.append((label, training, target, model, scores[2]))
         print(f"{label:<20} {len(target):>4}" + "".join(
             f"  {score:>{width}.2f}" for score, width in zip(scores, (11, 12, 11, 12, 12))
         ))
-    for label, names, coefficients in fitted:
+    for label, _, _, model, _ in fitted:
         print(f"\nFeature regression coefficients ({label.lower()} fit)")
-        for name, coefficient in zip(names, coefficients):
+        print(f"  {'intercept (Monday, no break)':<34} {model.intercept:>8.2f}")
+        for name, coefficient in zip(model.names, model.coefficients):
             print(f"  {name:<34} {coefficient:>8.2f}")
+    results, explanations = [], []
+    for label, training, target, model, feature_mae in fitted:
+        explanation = shap_explanation(model, target)
+        rows = explanation_rows(training, target, features, model, explanation, feature_mae)
+        print_tables(label, target, feature_mae, rows)
+        results.append((label, len(target), feature_mae, model, rows))
+        explanations.append(explanation)
+    write_report(REPORT, results)
+    print(f"\nSaved coefficients and explainability tables to {REPORT}")
+    for (label, _, target, model, _), explanation in zip(fitted, explanations):
+        show_plots(label, target, model, explanation)
 
 
 if __name__ == "__main__":
