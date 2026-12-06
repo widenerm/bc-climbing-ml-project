@@ -9,6 +9,7 @@ from pathlib import Path
 
 
 DATA = Path(__file__).resolve().parent / "data"
+SPLITS = ("train", "validation", "test")
 COLUMNS = ["date", "academic_year", "recorded_checkins", "academic_break", "break_types"]
 CLEANED_COLUMNS = ["date", "academic_year", "open", "certain", "closure_reason", *COLUMNS[2:]]
 DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
@@ -170,14 +171,17 @@ def evaluate(training, target, features):
     return (weekday_mae, weekday_rmse, feature_mae, feature_rmse, constant_mae), names, coefficients
 
 
-def main():
-    train, validation, test = (load(name) for name in ("train", "validation", "test"))
+def load_dataset(variant=None):
+    """Load the original splits, or a cleaned variant's open dates, with features from that series."""
+    splits = tuple(load(name) if variant is None else load_cleaned(variant, name) for name in SPLITS)
+    train, validation, test = splits
     if not (train[-1][0] < validation[0][0] < validation[-1][0] < test[0][0]):
         raise ValueError("Splits must be chronological and nonoverlapping")
-    # Visit features look only at dates before the one being predicted and term
-    # features come from the calendar, so the combined series supports
-    # one-day-ahead forecasts across split boundaries.
-    features = history(train + validation + test, load_terms())
+    return splits, history(train + validation + test, load_terms())
+
+
+def main():
+    (train, validation, test), features = load_dataset()
     print("Split                Days  Weekday MAE  Weekday RMSE  Feature MAE  Feature RMSE  Constant MAE")
     fitted = []
     for label, training, target in (
