@@ -128,22 +128,27 @@ def solve(matrix, vector):
 
 
 def fit_regression(training, features):
-    """Ordinary least squares on the design features; returns names, coefficients, predictor."""
+    """OLS on the design features; returns names, coefficients, predictor and dropped names."""
     counts = Counter(break_type for _, _, on_break, break_type in training if on_break)
     break_types = sorted(kind for kind, count in counts.items() if count >= MIN_BREAK_DAYS)
     usable = [row for row in training if features[row[0]]["rolling"] is not None]
-    names = list(design(usable[0], features, break_types))
-    matrix = [list(design(row, features, break_types).values()) for row in usable]
+    all_names = list(design(usable[0], features, break_types))
+    full = [list(design(row, features, break_types).values()) for row in usable]
+    # A feature constant in training can't be separated from the intercept, so drop it.
+    keep = [0] + [i for i in range(1, len(all_names)) if len({x[i] for x in full}) > 1]
+    names = [all_names[i] for i in keep]
+    dropped = [name for i, name in enumerate(all_names) if i not in keep]
+    matrix = [[x[i] for i in keep] for x in full]
     targets = [row[1] for row in usable]
     gram = [[sum(x[i] * x[j] for x in matrix) for j in range(len(names))] for i in range(len(names))]
     moments = [sum(x[i] * y for x, y in zip(matrix, targets)) for i in range(len(names))]
     coefficients = solve(gram, moments)
 
     def predict(row):
-        values = design(row, features, break_types).values()
-        return sum(weight * value for weight, value in zip(coefficients, values))
+        values = list(design(row, features, break_types).values())
+        return sum(weight * values[i] for weight, i in zip(coefficients, keep))
 
-    return names, coefficients, predict
+    return names, coefficients, predict, dropped
 
 
 def fit(rows):
@@ -166,9 +171,9 @@ def evaluate(training, target, features):
     weekday_means, overall_mean = fit(training)
     weekday_mae, weekday_rmse = metrics(target, lambda row: weekday_means[row[0].weekday()])
     constant_mae, _ = metrics(target, lambda row: overall_mean)
-    names, coefficients, predict = fit_regression(training, features)
+    names, coefficients, predict, dropped = fit_regression(training, features)
     feature_mae, feature_rmse = metrics(target, predict)
-    return (weekday_mae, weekday_rmse, feature_mae, feature_rmse, constant_mae), names, coefficients
+    return (weekday_mae, weekday_rmse, feature_mae, feature_rmse, constant_mae), names, coefficients, dropped
 
 
 def load_dataset(variant=None):
@@ -188,7 +193,7 @@ def main():
         ("Validation", train, validation),
         ("Exploratory test", train + validation, test),
     ):
-        scores, names, coefficients = evaluate(training, target, features)
+        scores, names, coefficients, _ = evaluate(training, target, features)
         fitted.append((label, names, coefficients))
         print(f"{label:<20} {len(target):>4}" + "".join(
             f"  {score:>{width}.2f}" for score, width in zip(scores, (11, 12, 11, 12, 12))
