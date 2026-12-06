@@ -10,6 +10,7 @@ from pathlib import Path
 
 DATA = Path(__file__).resolve().parent / "data"
 COLUMNS = ["date", "academic_year", "recorded_checkins", "academic_break", "break_types"]
+CLEANED_COLUMNS = ["date", "academic_year", "open", "certain", "closure_reason", *COLUMNS[2:]]
 DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 LAG_DAYS = 364  # 52 weeks earlier: the same weekday at about the same point last year
 WEEK_LAG_DAYS = 7  # the same weekday one week earlier
@@ -19,12 +20,27 @@ FINALS_DAYS = 7  # the last days of each term, approximating the exam period
 
 
 def load(name):
-    with (DATA / f"{name}.csv").open(newline="", encoding="utf-8") as stream:
+    return read_rows(f"{name}.csv", COLUMNS)
+
+
+def load_cleaned(variant, name):
+    """Read the open dates of a schedule-cleaned split; closed dates are skipped."""
+    return read_rows(f"{variant}/{name}.csv", CLEANED_COLUMNS, open_only=True)
+
+
+def read_rows(name, columns, open_only=False):
+    """Read (date, visits, on_break, break_type) rows from a CSV under data/."""
+    with (DATA / name).open(newline="", encoding="utf-8") as stream:
         reader = csv.DictReader(stream)
-        if reader.fieldnames != COLUMNS:
-            raise ValueError(f"Unexpected columns in {name}.csv")
+        if reader.fieldnames != columns:
+            raise ValueError(f"Unexpected columns in {name}")
         rows = []
         for row in reader:
+            if open_only:
+                if row["open"] not in ("yes", "no"):
+                    raise ValueError(f"Open flag on {row['date']} must be yes or no")
+                if row["open"] == "no":
+                    continue
             day, visits = date.fromisoformat(row["date"]), int(row["recorded_checkins"])
             if visits < 0:
                 raise ValueError(f"Negative count on {day}")
@@ -33,7 +49,7 @@ def load(name):
             rows.append((day, visits, row["academic_break"] == "1", row["break_types"]))
     dates = [row[0] for row in rows]
     if not rows or dates != sorted(set(dates)):
-        raise ValueError(f"Dates in {name}.csv must be unique and ordered")
+        raise ValueError(f"Dates in {name} must be unique and ordered")
     return rows
 
 
