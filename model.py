@@ -12,6 +12,7 @@ DATA = Path(__file__).resolve().parent / "data"
 SPLITS = ("train", "validation", "test")
 COLUMNS = ["date", "academic_year", "recorded_checkins", "academic_break", "break_types"]
 CLEANED_COLUMNS = ["date", "academic_year", "open", "certain", "closure_reason", *COLUMNS[2:]]
+CLEANED_VARIANTS = ("cleaned-22-23-kept", "cleaned-22-23-removed")
 DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 LAG_DAYS = 364  # 52 weeks earlier: the same weekday at about the same point last year
 WEEK_LAG_DAYS = 7  # the same weekday one week earlier
@@ -185,6 +186,10 @@ def load_dataset(variant=None):
     return splits, history(train + validation + test, load_terms())
 
 
+def format_scores(scores):
+    return "".join(f"  {score:>{width}.2f}" for score, width in zip(scores, (11, 12, 11, 12, 12)))
+
+
 def main():
     (train, validation, test), features = load_dataset()
     print("Split                Days  Weekday MAE  Weekday RMSE  Feature MAE  Feature RMSE  Constant MAE")
@@ -195,13 +200,33 @@ def main():
     ):
         scores, names, coefficients, _ = evaluate(training, target, features)
         fitted.append((label, names, coefficients))
-        print(f"{label:<20} {len(target):>4}" + "".join(
-            f"  {score:>{width}.2f}" for score, width in zip(scores, (11, 12, 11, 12, 12))
-        ))
+        print(f"{label:<20} {len(target):>4}" + format_scores(scores))
     for label, names, coefficients in fitted:
         print(f"\nFeature regression coefficients ({label.lower()} fit)")
         for name, coefficient in zip(names, coefficients):
             print(f"  {name:<34} {coefficient:>8.2f}")
+
+    # Every training dataset is scored on the same cleaned open dates.
+    datasets = {"Original": ((train, validation, test), features)}
+    datasets.update({variant: load_dataset(variant) for variant in CLEANED_VARIANTS})
+    targets = datasets[CLEANED_VARIANTS[0]][0]
+    if any(datasets[variant][0][1:] != targets[1:] for variant in CLEANED_VARIANTS):
+        raise ValueError("Cleaned variants must share validation and test dates")
+    print("\nSchedule-cleaned open dates")
+    print("Split             Training data          Train  Days  Weekday MAE  Weekday RMSE"
+          "  Feature MAE  Feature RMSE  Constant MAE")
+    notes = []
+    for label, index in (("Validation", 1), ("Exploratory test", 2)):
+        target = targets[index]
+        for name, (splits, series_features) in datasets.items():
+            if any(row[0] not in series_features for row in target):
+                raise ValueError(f"{name} has no features for some target dates")
+            training = [row for split in splits[:index] for row in split]
+            scores, _, _, dropped = evaluate(training, target, series_features)
+            print(f"{label:<17} {name:<21} {len(training):>6} {len(target):>5}" + format_scores(scores))
+            if dropped:
+                notes.append(f"{label}, {name}: dropped {', '.join(dropped)} (constant in training)")
+    print(*notes, sep="\n")
 
 
 if __name__ == "__main__":
