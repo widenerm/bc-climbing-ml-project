@@ -37,3 +37,14 @@ The following table evaluates the weekday-only baseline on the same dates marked
 | Exploratory test | Original | 696 | 187 | 9.34 | 11.88 |
 | Exploratory test | `cleaned-22-23-kept` | 612 | 187 | 8.34 | 10.74 |
 | Exploratory test | `cleaned-22-23-removed` | 403 | 187 | 7.57 | 9.79 |
+
+## ARIMA
+
+A seasonal ARIMA with a 7-day period, fitted to the visit series alone with no break, term or lag features. Candidate orders (p, d, q) with p from 0 to 2, d of 0 or 1 and q of 0 or 1, each combined with one of three seasonal specifications, were fitted on the training dates before the last 90 and scored by one-day-ahead MAE on those 90 days. The best candidate was refitted on all training dates. Chosen order: validation [ARIMA(p,d,q)x(P,D,Q)7], exploratory test [ARIMA(p,d,q)x(P,D,Q)7]. Validation fits on train; the exploratory test refits on train plus validation. The fitted parameters are then held fixed while the model runs through the target period, so each forecast uses only earlier observations. Dates absent from the data are treated as missing observations.
+
+| Split | Dates | Weekday MAE | Weekday RMSE | ARIMA MAE | ARIMA RSME | Constant MAE |
+|---|---:|---:|---:|---:|---:|---:|
+| Validation | 229 | 10.28 | 12.70 | 7.82 | 10.47 | 11.47 |
+| Exploratory test | 228 | 9.88 | 12.13 | 7.05 | 9.87 | 11.96 |
+
+ARIMA improves on the weekday baseline in both splits. Against the feature regression the two are close on MAE (7.82 vs 7.97 on validation, 7.05 vs 6.91 on the exploratory test), but ARIMA's exploratory-test RMSE is higher (9.87 vs 9.05), which points to larger occasional misses. ARIMA sees no calendar information, so it can learn about break and term boundaries only from recent visits, and it may lag behind sudden changes there.
