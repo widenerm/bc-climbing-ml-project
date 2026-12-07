@@ -1,8 +1,16 @@
 # BC climbing wall daily arrivals
 
-An anonymized daily dataset, a weekday-only regression baseline, and a feature regression for forecasting recorded wall visits. Run `python3 model.py`; it needs only the Python standard library.
+An anonymized daily dataset, a weekday-only regression baseline, a feature regression with explanations, and an ARIMA model for forecasting recorded wall visits. From the repo root:
 
-`data/train.csv` contains 2022–23 and 2023–24 (467 dates), `data/validation.csv` contains 2024–25 (229 dates), and `data/test.csv` contains 2025–26 (228 dates). Each row has a date, academic year, recorded visit count, BC academic-break flag, and break type. The baseline uses **only the date's weekday**. The feature regression adds the break flag, an indicator for each break type with at least 5 training dates, term features (a spring-term flag, weeks since the term started, and a flag for the last 7 days of the term as an approximate finals period), visits 7 and 364 days earlier (the same weekday a week and about a year back, each with an indicator when that date has no record), and the average of the previous 5 recorded dates. Neither model uses hours or closures. Features are computed in `model.py` from the existing columns and `data/terms.csv`; the visit CSV files are unchanged. See [results.md](results.md) for the scores.
+```bash
+python3 -m pip install -r requirements.txt
+python3 model.py   # baselines, feature regression, explainability tables and SHAP plots
+python3 arima.py   # seasonal ARIMA on the visit series alone
+```
+
+`model.py` writes [explainability_results.md](explainability_results.md) and the plots in `shap-plots/`; see [results.md](results.md) for all scores.
+
+`data/train.csv` contains 2022–23 and 2023–24 (467 dates), `data/validation.csv` contains 2024–25 (229 dates), and `data/test.csv` contains 2025–26 (228 dates). Each row has a date, academic year, recorded visit count, BC academic-break flag, and break type. The baseline uses **only the date's weekday**. The feature regression adds the break flag, an indicator for each break type with at least 5 training dates, term features (a spring-term flag, weeks since the term started, a flag for the first 7 days of the term, and a flag for the last 7 days of the term as an approximate finals period), a competition-day flag from `data/competitions.csv`, visits 7 and 364 days earlier (the same weekday a week and about a year back, each with an indicator when that date has no record), and the average of the previous 5 recorded dates. Neither model uses hours or closures. Features are computed in `model.py` from the existing columns, `data/terms.csv` and `data/competitions.csv`; the visit CSV files are unchanged. See [results.md](results.md) for the scores.
 
 `data/terms.csv` gives each term's start and end. These dates were **derived from this dataset**, not copied from a registrar calendar: a term starts at the first non-break date after summer break or a gap of more than 14 days, and ends at the last non-break date before the next such boundary. They match the usual BC pattern (fall from late August to about December 20, spring from mid-January to about May 14), but the end dates depend on which dates were retained. The "last 7 days of term" flag is therefore an approximation of finals. For a future model revision, replace the inferred dates with the official academic-calendar dates linked below.
 
@@ -22,7 +30,7 @@ Cleaning: A dated log entry counts once if it has a check-in or check-out time; 
 - `academic_break` and `break_types`: the same catalog break periods as `data/*.csv`, given for every date.
 - Zero-visit open dates are kept. 2022-10-10 was missing from the original data and is added with 0 visits.
 
-`model.py` scores both models on the open dates, with features built from each variant's own open dates. Validation MAE falls from 9.92 to 9.00 (`-kept`) and 8.36 (`-removed`) for the weekday model, and moves from 8.00 to 7.64 (`-kept`) and 8.07 (`-removed`) for the feature regression. See [results.md](results.md).
+`model.py` scores both models on the open dates, with features built from each variant's own open dates. Validation MAE falls from 9.92 to 9.00 (`-kept`) and 8.36 (`-removed`) for the weekday model, and moves from 7.97 to 7.53 (`-kept`) and 7.93 (`-removed`) for the feature regression. See [results.md](results.md).
 
 **Scripts** (`data/cleaning-scripts/`, in order): `combine_wall_use_logs.py` combines the wall-use workbooks into a private sessions CSV, `build_data.py` writes daily counts to `data/*.csv`, `build_break_filtered.py` filters them in place, and `build_calendar_cleaned.py` produces `data/cleaned-22-23-*/`. From the repo root:
 

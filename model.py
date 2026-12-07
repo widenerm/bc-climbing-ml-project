@@ -7,12 +7,18 @@ from datetime import date, timedelta
 from math import sqrt
 from pathlib import Path
 
+import matplotlib
+matplotlib.use("Agg")  # plots are saved to files, so no windows open
 import matplotlib.pyplot as plt
 import numpy as np
 import shap
 
 
-DATA = Path(__file__).resolve().parent / "data"
+ROOT = Path(__file__).resolve().parent
+DATA = ROOT / "data"
+PLOTS = ROOT / "shap-plots"
+EXPLANATIONS = ROOT / "explainability_results.md"
+PLOT_PREFIXES = {"Validation": "val", "Exploratory test": "exp-test"}
 SPLITS = ("train", "validation", "test")
 COLUMNS = ["date", "academic_year", "recorded_checkins", "academic_break", "break_types"]
 CLEANED_COLUMNS = ["date", "academic_year", "open", "certain", "closure_reason", *COLUMNS[2:]]
@@ -330,25 +336,61 @@ def print_tables(label, target, full_mae, rows):
         print("  " + note.replace("**", ""))
 
 
-def finish(title, width=11, features=17):
+def finish(title, filename, width=11, features=17):
+    """Title, size and save the current figure under shap-plots/, then close it."""
     plt.gcf().set_size_inches(width, 0.4 * features + 2)
     plt.title(title)
     plt.tight_layout()
-    plt.show()
+    PLOTS.mkdir(exist_ok=True)
+    plt.savefig(PLOTS / filename, dpi=100)
+    plt.close("all")
+    return filename
 
 
-def show_plots(label, target, model, explanation):
-    count = len(model.names)
+def save_plots(label, target, model, explanation):
+    """Save the beeswarm, bar and worst-day waterfall plots; return their file names."""
+    prefix, count = PLOT_PREFIXES[label], len(model.names)
+    np.random.seed(0)  # the beeswarm jitters points randomly; fixed so reruns give identical files
     shap.plots.beeswarm(explanation, max_display=count, show=False)
-    finish(f"SHAP values by feature ({label.lower()} fit)", features=count)
+    saved = [finish(f"SHAP values by feature ({label.lower()} fit)", f"{prefix}-shap-beeswarm.png",
+                    features=count)]
     shap.plots.bar(explanation, max_display=count, show=False)
-    finish(f"Mean |SHAP| by feature ({label.lower()} fit)", features=count)
+    saved.append(finish(f"Mean |SHAP| by feature ({label.lower()} fit)", f"{prefix}-mean-abs-shap.png",
+                        features=count))
     errors = [model.predict(row) - row[1] for row in target]
-    for index in sorted(range(len(target)), key=lambda i: -abs(errors[i]))[:LOCAL_EXAMPLES]:
+    worst = sorted(range(len(target)), key=lambda i: -abs(errors[i]))[:LOCAL_EXAMPLES]
+    for rank, index in enumerate(worst, start=1):
         day, actual, *_ = target[index]
         shap.plots.waterfall(explanation[index], max_display=12, show=False)
-        finish(f"{day} ({DAY_NAMES[day.weekday()]}): actual {actual}, predicted {actual + errors[index]:.1f}",
-               features=12)
+        suffix = "" if rank == 1 else f"-{rank}"
+        saved.append(finish(
+            f"{day} ({DAY_NAMES[day.weekday()]}): actual {actual}, predicted {actual + errors[index]:.1f}",
+            f"{prefix}-waterfall-example{suffix}.png", features=12))
+    return saved
+
+
+def markdown_table(header, rows):
+    lines = ["| " + " | ".join(header) + " |", "|---|" + "---:|" * (len(header) - 1)]
+    return lines + ["| " + " | ".join(row) + " |" for row in rows]
+
+
+def write_explanations(results):
+    """Write explainability_results.md from the fits explained in main()."""
+    lines = ["# Feature regression explainability", "",
+             "Written by `python3 model.py`; rerun it instead of editing this file by hand."]
+    for label, days, feature_mae, model, rows, plots in results:
+        coefficients = [model.intercept, *model.coefficients]
+        lines += ["", f"## {label}", "", f"Target days: {days}. Feature regression MAE: {feature_mae:.2f} visits.",
+                  "", "### Coefficients", ""]
+        lines += markdown_table(["Feature", "Coefficient"],
+                                [(name, f"{value:.2f}") for name, value in zip(model.all_names, coefficients)])
+        lines += ["", "### Explainability (sorted by mean absolute SHAP value)", ""]
+        lines += markdown_table(TABLE_HEADER, [
+            (name, f"{effect:+.2f}", f"{shap_size:.2f}", f"{permuted:.2f}", f"{dropped:.2f}")
+            for name, effect, shap_size, permuted, dropped in rows])
+        lines += [""] + [f"- {note}" for note in TABLE_NOTES]
+        lines += ["", "### Plots", ""] + [f"![{plot}](shap-plots/{plot})" for plot in plots]
+    EXPLANATIONS.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 # End Explainable AI
 
@@ -394,7 +436,7 @@ def main():
 
     # Start Explainable AI
 
-    results, explanations = [], []
+    results = []
     explainability_fits = (
         ("Validation", train, validation),
         ("Exploratory test", train + validation, test),
@@ -405,13 +447,12 @@ def main():
         explanation = shap_explanation(model, target)
         rows = explanation_rows(training, target, model, explanation, feature_mae)
         print_tables(label, target, feature_mae, rows)
-        results.append((label, len(target), feature_mae, model, rows))
-        explanations.append((label, target, model, explanation))
-    for label, target, model, explanation in explanations:
-        show_plots(label, target, model, explanation)
+        plots = save_plots(label, target, model, explanation)
+        results.append((label, len(target), feature_mae, model, rows, plots))
+    write_explanations(results)
+    print(f"\nWrote {EXPLANATIONS.name} and {sum(len(r[-1]) for r in results)} plots in {PLOTS.name}/")
 
     # End Explainable AI
-
 
 if __name__ == "__main__":
     main()
