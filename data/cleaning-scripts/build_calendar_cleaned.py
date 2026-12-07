@@ -6,7 +6,8 @@ count. Each academic-year date (first day of fall classes through the last sprin
 exam; summer excluded) is marked open or closed from published schedules:
 closures read from the climbing wall and recreation center calendars from
 2023-08-24, and before that (or where the calendar is silent) rules matching
-the 2023-24 closures.
+the 2023-24 closures. Academic-break columns come from the catalog break
+periods in build_break_filtered.py, so every date carries them, open or closed.
 Writes cleaned-22-23-kept/ and cleaned-22-23-removed/ (2022-23 dropped from train).
 """
 
@@ -19,11 +20,14 @@ from datetime import date, time, timedelta
 import json
 from pathlib import Path
 
+from build_break_filtered import build_break_map
+
 
 ROOT = Path(__file__).resolve().parent
 SPLITS = ("train", "validation", "test")
 INPUT_FIELDS = ("date", "academic_year", "recorded_checkins")
-OUTPUT_FIELDS = ("date", "academic_year", "open", "certain", "closure_reason", "recorded_checkins")
+OUTPUT_FIELDS = ("date", "academic_year", "open", "certain", "closure_reason", "recorded_checkins",
+                 "academic_break", "break_types")
 DOCUMENTED_FROM = date(2023, 8, 24)  # start of the wall calendar
 
 # Public Google Calendars embedded on https://www.bc.edu/bc-web/offices/rec/about/hours.html,
@@ -145,8 +149,8 @@ def is_documented(day: date, gaps: set[date]) -> bool:
     return day >= DOCUMENTED_FROM and day not in gaps
 
 
-def label_dates(counts: dict[date, int], rule_map: dict[date, str],
-                closed: set[date], gaps: set[date]) -> dict[str, list[dict]]:
+def label_dates(counts: dict[date, int], rule_map: dict[date, str], closed: set[date],
+                gaps: set[date], break_map: dict[date, tuple[str, ...]]) -> dict[str, list[dict]]:
     rows: dict[str, list[dict]] = {split: [] for split in SPLITS}
     for year, split, start, end in ACADEMIC_YEARS:
         for day in dates_inclusive(date.fromisoformat(start), date.fromisoformat(end)):
@@ -161,6 +165,7 @@ def label_dates(counts: dict[date, int], rule_map: dict[date, str],
                 "date": day.isoformat(), "academic_year": year, "open": "no" if reason else "yes",
                 "certain": "yes" if documented else "no", "closure_reason": reason,
                 "recorded_checkins": counts[day],
+                "academic_break": int(day in break_map), "break_types": "|".join(break_map.get(day, ())),
             })
     return rows
 
@@ -199,7 +204,7 @@ def build(source: Path, destination: Path) -> dict:
     counts = read_daily(source)
     rule_map = build_rule_map()
     closed, gaps = expand(CALENDAR_CLOSED), expand(CALENDAR_GAPS)
-    rows = label_dates(counts, rule_map, closed, gaps)
+    rows = label_dates(counts, rule_map, closed, gaps, build_break_map())
 
     variants = {"cleaned-22-23-kept": rows,
                 "cleaned-22-23-removed": {**rows, "train": [r for r in rows["train"] if r["academic_year"] != "2022-2023"]}}

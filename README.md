@@ -19,9 +19,10 @@ Cleaning: A dated log entry counts once if it has a check-in or check-out time; 
 - `open`: `no` marks a removed date. Status comes from the wall and recreation center calendars (2023-08-24 onward), elsewhere from rules matching the 2023–24 closures: breaks, holidays, the last exam day and home football before 16:00. On 2024–26 the rules catch 70–80% of closures.
 - `closure_reason`: `calendar` for calendar closures, otherwise the rule that closed the date.
 - `certain`: `yes` if from a calendar, `no` if from the rules (all of 2022–23, plus calendar gaps 2024-01-04 to 2024-01-15 and 2025-12-07).
+- `academic_break` and `break_types`: the same catalog break periods as `data/*.csv`, given for every date.
 - Zero-visit open dates are kept. 2022-10-10 was missing from the original data and is added with 0 visits.
 
-Weekday-model validation MAE falls from 9.92 to 9.00 (`-kept`) and 8.36 (`-removed`). See [results.md](results.md).
+`model.py` scores both models on the open dates, with features built from each variant's own open dates. Validation MAE falls from 9.92 to 9.00 (`-kept`) and 8.36 (`-removed`) for the weekday model, and moves from 8.00 to 7.64 (`-kept`) and 8.07 (`-removed`) for the feature regression. See [results.md](results.md).
 
 **Scripts** (`data/cleaning-scripts/`, in order): `combine_wall_use_logs.py` combines the wall-use workbooks into a private sessions CSV, `build_data.py` writes daily counts to `data/*.csv`, `build_break_filtered.py` filters them in place, and `build_calendar_cleaned.py` produces `data/cleaned-22-23-*/`. From the repo root:
 
