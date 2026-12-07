@@ -70,7 +70,16 @@ def load_terms():
     return terms
 
 
-def history(rows, terms):
+def load_competitions():
+    """Read the dates of the wall's main climbing competitions."""
+    with (DATA / "competitions.csv").open(newline="", encoding="utf-8") as stream:
+        reader = csv.DictReader(stream)
+        if reader.fieldnames != ["date", "event"]:
+            raise ValueError("Unexpected columns in competitions.csv")
+        return {date.fromisoformat(row["date"]) for row in reader}
+
+
+def history(rows, terms, competitions):
     """Map each date to calendar features and past-only visit features."""
     visits_by_day = {day: visits for day, visits, *_ in rows}
     features = {}
@@ -85,6 +94,7 @@ def history(rows, terms):
             "term_weeks": 0.0 if term is None else (day - term[0]).days / 7,
             "finals": term is not None and (term[1] - day).days < FINALS_DAYS,
             "term_start": term is not None and (day - term[0]).days < TERM_START_DAYS,
+            "competition": day in competitions,
         }
     return features
 
@@ -102,6 +112,7 @@ def design(row, features, break_types):
         "weeks into term": known["term_weeks"],
         f"last {FINALS_DAYS} days of term": float(known["finals"]),
         f"first {TERM_START_DAYS} days of term": float(known["term_start"]),
+        "competition day": float(known["competition"]),
         f"visits {LAG_DAYS} days earlier": 0.0 if lag is None else lag,
         f"no record {LAG_DAYS} days earlier": float(lag is None),
         f"visits {WEEK_LAG_DAYS} days earlier": 0.0 if week_lag is None else week_lag,
@@ -186,7 +197,7 @@ def load_dataset(variant=None):
     train, validation, test = splits
     if not (train[-1][0] < validation[0][0] < validation[-1][0] < test[0][0]):
         raise ValueError("Splits must be chronological and nonoverlapping")
-    return splits, history(train + validation + test, load_terms())
+    return splits, history(train + validation + test, load_terms(), load_competitions())
 
 
 def format_scores(scores):
