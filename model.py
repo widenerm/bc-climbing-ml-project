@@ -9,7 +9,10 @@ from pathlib import Path
 
 
 DATA = Path(__file__).resolve().parent / "data"
+SPLITS = ("train", "validation", "test")
 COLUMNS = ["date", "academic_year", "recorded_checkins", "academic_break", "break_types"]
+CLEANED_COLUMNS = ["date", "academic_year", "open", "certain", "closure_reason", *COLUMNS[2:]]
+CLEANED_VARIANTS = ("cleaned-22-23-kept", "cleaned-22-23-removed")
 DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 LAG_DAYS = 364  # 52 weeks earlier: the same weekday at about the same point last year
 WEEK_LAG_DAYS = 7  # the same weekday one week earlier
@@ -19,12 +22,27 @@ FINALS_DAYS = 7  # the last days of each term, approximating the exam period
 
 
 def load(name):
-    with (DATA / f"{name}.csv").open(newline="", encoding="utf-8") as stream:
+    return read_rows(f"{name}.csv", COLUMNS)
+
+
+def load_cleaned(variant, name):
+    """Read the open dates of a schedule-cleaned split; closed dates are skipped."""
+    return read_rows(f"{variant}/{name}.csv", CLEANED_COLUMNS, open_only=True)
+
+
+def read_rows(name, columns, open_only=False):
+    """Read (date, visits, on_break, break_type) rows from a CSV under data/."""
+    with (DATA / name).open(newline="", encoding="utf-8") as stream:
         reader = csv.DictReader(stream)
-        if reader.fieldnames != COLUMNS:
-            raise ValueError(f"Unexpected columns in {name}.csv")
+        if reader.fieldnames != columns:
+            raise ValueError(f"Unexpected columns in {name}")
         rows = []
         for row in reader:
+            if open_only:
+                if row["open"] not in ("yes", "no"):
+                    raise ValueError(f"Open flag on {row['date']} must be yes or no")
+                if row["open"] == "no":
+                    continue
             day, visits = date.fromisoformat(row["date"]), int(row["recorded_checkins"])
             if visits < 0:
                 raise ValueError(f"Negative count on {day}")
@@ -33,7 +51,7 @@ def load(name):
             rows.append((day, visits, row["academic_break"] == "1", row["break_types"]))
     dates = [row[0] for row in rows]
     if not rows or dates != sorted(set(dates)):
-        raise ValueError(f"Dates in {name}.csv must be unique and ordered")
+        raise ValueError(f"Dates in {name} must be unique and ordered")
     return rows
 
 
@@ -111,22 +129,27 @@ def solve(matrix, vector):
 
 
 def fit_regression(training, features):
-    """Ordinary least squares on the design features; returns names, coefficients, predictor."""
+    """OLS on the design features; returns names, coefficients, predictor and dropped names."""
     counts = Counter(break_type for _, _, on_break, break_type in training if on_break)
     break_types = sorted(kind for kind, count in counts.items() if count >= MIN_BREAK_DAYS)
     usable = [row for row in training if features[row[0]]["rolling"] is not None]
-    names = list(design(usable[0], features, break_types))
-    matrix = [list(design(row, features, break_types).values()) for row in usable]
+    all_names = list(design(usable[0], features, break_types))
+    full = [list(design(row, features, break_types).values()) for row in usable]
+    # A feature constant in training can't be separated from the intercept, so drop it.
+    keep = [0] + [i for i in range(1, len(all_names)) if len({x[i] for x in full}) > 1]
+    names = [all_names[i] for i in keep]
+    dropped = [name for i, name in enumerate(all_names) if i not in keep]
+    matrix = [[x[i] for i in keep] for x in full]
     targets = [row[1] for row in usable]
     gram = [[sum(x[i] * x[j] for x in matrix) for j in range(len(names))] for i in range(len(names))]
     moments = [sum(x[i] * y for x, y in zip(matrix, targets)) for i in range(len(names))]
     coefficients = solve(gram, moments)
 
     def predict(row):
-        values = design(row, features, break_types).values()
-        return sum(weight * value for weight, value in zip(coefficients, values))
+        values = list(design(row, features, break_types).values())
+        return sum(weight * values[i] for weight, i in zip(coefficients, keep))
 
-    return names, coefficients, predict
+    return names, coefficients, predict, dropped
 
 
 def fit(rows):
@@ -149,34 +172,61 @@ def evaluate(training, target, features):
     weekday_means, overall_mean = fit(training)
     weekday_mae, weekday_rmse = metrics(target, lambda row: weekday_means[row[0].weekday()])
     constant_mae, _ = metrics(target, lambda row: overall_mean)
-    names, coefficients, predict = fit_regression(training, features)
+    names, coefficients, predict, dropped = fit_regression(training, features)
     feature_mae, feature_rmse = metrics(target, predict)
-    return (weekday_mae, weekday_rmse, feature_mae, feature_rmse, constant_mae), names, coefficients
+    return (weekday_mae, weekday_rmse, feature_mae, feature_rmse, constant_mae), names, coefficients, dropped
+
+
+def load_dataset(variant=None):
+    """Load the original splits, or a cleaned variant's open dates, with features from that series."""
+    splits = tuple(load(name) if variant is None else load_cleaned(variant, name) for name in SPLITS)
+    train, validation, test = splits
+    if not (train[-1][0] < validation[0][0] < validation[-1][0] < test[0][0]):
+        raise ValueError("Splits must be chronological and nonoverlapping")
+    return splits, history(train + validation + test, load_terms())
+
+
+def format_scores(scores):
+    return "".join(f"  {score:>{width}.2f}" for score, width in zip(scores, (11, 12, 11, 12, 12)))
 
 
 def main():
-    train, validation, test = (load(name) for name in ("train", "validation", "test"))
-    if not (train[-1][0] < validation[0][0] < validation[-1][0] < test[0][0]):
-        raise ValueError("Splits must be chronological and nonoverlapping")
-    # Visit features look only at dates before the one being predicted and term
-    # features come from the calendar, so the combined series supports
-    # one-day-ahead forecasts across split boundaries.
-    features = history(train + validation + test, load_terms())
+    (train, validation, test), features = load_dataset()
     print("Split                Days  Weekday MAE  Weekday RMSE  Feature MAE  Feature RMSE  Constant MAE")
     fitted = []
     for label, training, target in (
         ("Validation", train, validation),
         ("Exploratory test", train + validation, test),
     ):
-        scores, names, coefficients = evaluate(training, target, features)
+        scores, names, coefficients, _ = evaluate(training, target, features)
         fitted.append((label, names, coefficients))
-        print(f"{label:<20} {len(target):>4}" + "".join(
-            f"  {score:>{width}.2f}" for score, width in zip(scores, (11, 12, 11, 12, 12))
-        ))
+        print(f"{label:<20} {len(target):>4}" + format_scores(scores))
     for label, names, coefficients in fitted:
         print(f"\nFeature regression coefficients ({label.lower()} fit)")
         for name, coefficient in zip(names, coefficients):
             print(f"  {name:<34} {coefficient:>8.2f}")
+
+    # Every training dataset is scored on the same cleaned open dates.
+    datasets = {"Original": ((train, validation, test), features)}
+    datasets.update({variant: load_dataset(variant) for variant in CLEANED_VARIANTS})
+    targets = datasets[CLEANED_VARIANTS[0]][0]
+    if any(datasets[variant][0][1:] != targets[1:] for variant in CLEANED_VARIANTS):
+        raise ValueError("Cleaned variants must share validation and test dates")
+    print("\nSchedule-cleaned open dates")
+    print("Split             Training data          Train  Days  Weekday MAE  Weekday RMSE"
+          "  Feature MAE  Feature RMSE  Constant MAE")
+    notes = []
+    for label, index in (("Validation", 1), ("Exploratory test", 2)):
+        target = targets[index]
+        for name, (splits, series_features) in datasets.items():
+            if any(row[0] not in series_features for row in target):
+                raise ValueError(f"{name} has no features for some target dates")
+            training = [row for split in splits[:index] for row in split]
+            scores, _, _, dropped = evaluate(training, target, series_features)
+            print(f"{label:<17} {name:<21} {len(training):>6} {len(target):>5}" + format_scores(scores))
+            if dropped:
+                notes.append(f"{label}, {name}: dropped {', '.join(dropped)} (constant in training)")
+    print(*notes, sep="\n")
 
 
 if __name__ == "__main__":
