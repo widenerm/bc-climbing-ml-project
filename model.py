@@ -7,8 +7,18 @@ from datetime import date, timedelta
 from math import sqrt
 from pathlib import Path
 
+import matplotlib
+matplotlib.use("Agg")  # plots are saved to files, so no windows open
+import matplotlib.pyplot as plt
+import numpy as np
+import shap
 
-DATA = Path(__file__).resolve().parent / "data"
+
+ROOT = Path(__file__).resolve().parent
+DATA = ROOT / "data"
+PLOTS = ROOT / "shap-plots"
+EXPLANATIONS = ROOT / "explainability_results.md"
+PLOT_PREFIXES = {"Validation": "val", "Exploratory test": "exp-test"}
 SPLITS = ("train", "validation", "test")
 COLUMNS = ["date", "academic_year", "recorded_checkins", "academic_break", "break_types"]
 CLEANED_COLUMNS = ["date", "academic_year", "open", "certain", "closure_reason", *COLUMNS[2:]]
@@ -20,6 +30,8 @@ ROLLING_DAYS = 5  # previous recorded dates averaged; removed dates are skipped
 MIN_BREAK_DAYS = 5  # a break type gets its own feature only with this many training dates
 FINALS_DAYS = 7  # the last days of each term, approximating the exam period
 TERM_START_DAYS = 7  # the first days of each term, when visits spike
+LOCAL_EXAMPLES = 2  # number of worst-predicted dates explained one by one
+PERMUTATION_REPEATS = 30  # shuffles per feature in permutation importance
 
 
 def load(name):
@@ -204,6 +216,185 @@ def format_scores(scores):
     return "".join(f"  {score:>{width}.2f}" for score, width in zip(scores, (11, 12, 11, 12, 12)))
 
 
+# Start Explainable AI
+
+class ExplainableModel:
+    """Adapter around the existing OLS regression for SHAP and importance tools."""
+
+    def __init__(self, training, features):
+        counts = Counter(kind for _, _, on_break, kind in training if on_break)
+        self.break_types = sorted(kind for kind, count in counts.items() if count >= MIN_BREAK_DAYS)
+        names, coefficients, _, _ = fit_regression(training, features)
+        self.all_names = names
+        self.training = [row for row in training if features[row[0]]["rolling"] is not None]
+        self.feature_map = features
+        self.intercept = float(coefficients[0])
+        self.names = names[1:]
+        self.coefficients = np.asarray(coefficients[1:], dtype=float)
+        self.keep_names = names
+        self.background = self.build(self.training)
+        if self.background.ndim != 2 or len(self.background) == 0:
+            raise ValueError("Explainability requires usable training rows")
+
+    def build(self, rows):
+        usable = [row for row in rows if self.feature_map[row[0]]["rolling"] is not None]
+        matrix = []
+        for row in usable:
+            values = design(row, self.feature_map, self.break_types)
+            matrix.append([values[name] for name in self.names])
+        return np.asarray(matrix, dtype=float)
+
+    def predict_matrix(self, matrix):
+        return self.intercept + np.asarray(matrix) @ self.coefficients
+
+    def predict(self, row):
+        return float(self.predict_matrix(self.build([row])[0:1])[0])
+
+
+def standardized_effects(model):
+    """Coefficient times training standard deviation, in predicted visits."""
+    return model.coefficients * model.background.std(axis=0)  
+        
+        
+def shap_explanation(model, target):
+    """Calculate exact linear SHAP values using all usable training rows as background."""
+    data = model.build(target)
+    masker = shap.maskers.Independent(model.background, max_samples=len(model.background))
+    explainer = shap.LinearExplainer((model.coefficients, model.intercept), masker)
+    baseline = float(np.ravel(explainer.expected_value)[0])
+    full_baseline = float(model.predict_matrix(model.background).mean())
+    if not np.isclose(baseline, full_baseline):
+        raise ValueError("SHAP baseline does not match the mean training prediction")
+    return shap.Explanation(
+        values=explainer.shap_values(data),
+        base_values=np.full(len(data), baseline),
+        data=data,
+        feature_names=model.names,
+    )
+
+
+def permutation_importance(model, target, repeats=PERMUTATION_REPEATS, seed=0):
+    """Measure target-MAE increase after independently shuffling each feature."""
+    rng = np.random.default_rng(seed)
+    matrix = model.build(target)
+    actual = np.asarray([row[1] for row in target], dtype=float)
+
+    def mae(values):
+        return np.abs(model.predict_matrix(values) - actual).mean()
+
+    base = mae(matrix)
+    increases = np.zeros(len(model.names))
+    for column in range(len(model.names)):
+        for _ in range(repeats):
+            shuffled = matrix.copy()
+            shuffled[:, column] = matrix[rng.permutation(len(matrix)), column]
+            increases[column] += (mae(shuffled) - base) / repeats
+    return increases
+        
+def drop_feature_importance(model, target, full_mae):
+    """Refit the linear model without each feature and measure target-MAE increase."""
+    matrix = model.build(model.training)
+    usable_target = [row for row in target if model.feature_map[row[0]]["rolling"] is not None]
+    target_matrix = model.build(usable_target)
+    y_train = np.asarray([row[1] for row in model.training])
+    y_target = np.asarray([row[1] for row in usable_target])
+    increases = []
+    for column in range(len(model.names)):
+        keep = [i for i in range(len(model.names)) if i != column]
+        reduced = np.column_stack((np.ones(len(matrix)), matrix[:, keep]))
+        coefficients = np.linalg.lstsq(reduced, y_train, rcond=None)[0]
+        target_reduced = np.column_stack((np.ones(len(target_matrix)), target_matrix[:, keep]))
+        prediction = target_reduced @ coefficients 
+        increases.append(np.mean(np.abs(prediction - y_target)) - full_mae)
+    return np.asarray(increases)
+
+
+TABLE_HEADER = ["Feature", "Std. effect", "Mean abs SHAP", "Perm. +MAE", "Drop +MAE"]
+TABLE_NOTES = [
+    "**Std. effect:** change in predicted visits per +1 standard deviation of the feature.",
+    "**Mean abs SHAP:** average size of the feature's push on a prediction, in visits.",
+    "**Perm. +MAE:** how much the target MAE rises when the feature is shuffled across dates.",
+    "**Drop +MAE:** how much the target MAE rises when the model is refit without the feature.",
+]
+
+
+def explanation_rows(training, target, model, explanation, full_mae):
+    effects = standardized_effects(model)
+    mean_abs_shap = np.abs(explanation.values).mean(axis=0)
+    permutation = permutation_importance(model, target)
+    dropped = drop_feature_importance(model, target, full_mae)
+    order = np.argsort(-mean_abs_shap)
+    return [(model.names[i], effects[i], mean_abs_shap[i], permutation[i], dropped[i]) for i in order]
+
+
+def print_tables(label, target, full_mae, rows):
+    print(f"=== Explanations ({label.lower()} fit, {len(target)} target days, MAE {full_mae:.2f} visits) ===")
+    print(f"  {'Feature':<34} {'Std. effect':>11} {'Mean |SHAP|':>11} {'Perm. +MAE':>10} {'Drop +MAE':>10}")
+    for name, effect, shap_size, permuted, dropped in rows:
+        print(f"  {name:<34} {effect:>+11.2f} {shap_size:>11.2f} {permuted:>10.2f} {dropped:>10.2f}")
+    for note in TABLE_NOTES:
+        print("  " + note.replace("**", ""))
+
+
+def finish(title, filename, width=11, features=17):
+    """Title, size and save the current figure under shap-plots/, then close it."""
+    plt.gcf().set_size_inches(width, 0.4 * features + 2)
+    plt.title(title)
+    plt.tight_layout()
+    PLOTS.mkdir(exist_ok=True)
+    plt.savefig(PLOTS / filename, dpi=100)
+    plt.close("all")
+    return filename
+
+
+def save_plots(label, target, model, explanation):
+    """Save the beeswarm, bar and worst-day waterfall plots; return their file names."""
+    prefix, count = PLOT_PREFIXES[label], len(model.names)
+    np.random.seed(0)  # the beeswarm jitters points randomly; fixed so reruns give identical files
+    shap.plots.beeswarm(explanation, max_display=count, show=False)
+    saved = [finish(f"SHAP values by feature ({label.lower()} fit)", f"{prefix}-shap-beeswarm.png",
+                    features=count)]
+    shap.plots.bar(explanation, max_display=count, show=False)
+    saved.append(finish(f"Mean |SHAP| by feature ({label.lower()} fit)", f"{prefix}-mean-abs-shap.png",
+                        features=count))
+    errors = [model.predict(row) - row[1] for row in target]
+    worst = sorted(range(len(target)), key=lambda i: -abs(errors[i]))[:LOCAL_EXAMPLES]
+    for rank, index in enumerate(worst, start=1):
+        day, actual, *_ = target[index]
+        shap.plots.waterfall(explanation[index], max_display=12, show=False)
+        suffix = "" if rank == 1 else f"-{rank}"
+        saved.append(finish(
+            f"{day} ({DAY_NAMES[day.weekday()]}): actual {actual}, predicted {actual + errors[index]:.1f}",
+            f"{prefix}-waterfall-example{suffix}.png", features=12))
+    return saved
+
+
+def markdown_table(header, rows):
+    lines = ["| " + " | ".join(header) + " |", "|---|" + "---:|" * (len(header) - 1)]
+    return lines + ["| " + " | ".join(row) + " |" for row in rows]
+
+
+def write_explanations(results):
+    """Write explainability_results.md from the fits explained in main()."""
+    lines = ["# Feature regression explainability", "",
+             "Written by `python3 model.py`; rerun it instead of editing this file by hand."]
+    for label, days, feature_mae, model, rows, plots in results:
+        coefficients = [model.intercept, *model.coefficients]
+        lines += ["", f"## {label}", "", f"Target days: {days}. Feature regression MAE: {feature_mae:.2f} visits.",
+                  "", "### Coefficients", ""]
+        lines += markdown_table(["Feature", "Coefficient"],
+                                [(name, f"{value:.2f}") for name, value in zip(model.all_names, coefficients)])
+        lines += ["", "### Explainability (sorted by mean absolute SHAP value)", ""]
+        lines += markdown_table(TABLE_HEADER, [
+            (name, f"{effect:+.2f}", f"{shap_size:.2f}", f"{permuted:.2f}", f"{dropped:.2f}")
+            for name, effect, shap_size, permuted, dropped in rows])
+        lines += [""] + [f"- {note}" for note in TABLE_NOTES]
+        lines += ["", "### Plots", ""] + [f"![{plot}](shap-plots/{plot})" for plot in plots]
+    EXPLANATIONS.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+# End Explainable AI
+
+
 def main():
     (train, validation, test), features = load_dataset()
     print("Split                Days  Weekday MAE  Weekday RMSE  Feature MAE  Feature RMSE  Constant MAE")
@@ -242,6 +433,26 @@ def main():
                 notes.append(f"{label}, {name}: dropped {', '.join(dropped)} (constant in training)")
     print(*notes, sep="\n")
 
+
+    # Start Explainable AI
+
+    results = []
+    explainability_fits = (
+        ("Validation", train, validation),
+        ("Exploratory test", train + validation, test),
+    )
+    for label, training, target in explainability_fits:
+        model = ExplainableModel(training, features)
+        feature_mae = metrics(target, model.predict)[0]
+        explanation = shap_explanation(model, target)
+        rows = explanation_rows(training, target, model, explanation, feature_mae)
+        print_tables(label, target, feature_mae, rows)
+        plots = save_plots(label, target, model, explanation)
+        results.append((label, len(target), feature_mae, model, rows, plots))
+    write_explanations(results)
+    print(f"\nWrote {EXPLANATIONS.name} and {sum(len(r[-1]) for r in results)} plots in {PLOTS.name}/")
+
+    # End Explainable AI
 
 if __name__ == "__main__":
     main()
