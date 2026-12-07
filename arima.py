@@ -17,7 +17,8 @@ from statsmodels.tsa.statespace.sarimax import SARIMAX
 
 
 DATA = Path(__file__).resolve().parent / "data"
-COLUMNS = ["date", "academic_year", "recorded_checkins", "academic_break", "break_types"]
+COLUMNS = ["date", "academic_year", "open", "certain", "closure_reason", "recorded_checkins",
+           "academic_break", "break_types"]
 DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 SEASON = 7  # weekly cycle in daily data
 EXTREME_DAYS = 10  # days listed in each of the worst-error and best-error tables
@@ -34,6 +35,8 @@ def load(name):
             raise ValueError(f"Unexpected columns in {name}.csv")
         rows = []
         for row in reader:
+            if row["open"] == "no":
+                continue  # closed dates become missing observations
             day, visits = date.fromisoformat(row["date"]), int(row["recorded_checkins"])
             if visits < 0:
                 raise ValueError(f"Negative count on {day}")
@@ -140,7 +143,7 @@ def main():
     fits = []
     for label, training, target in (
         ("Validation", train, validation),
-        ("Exploratory test", train + validation, test),
+        ("Test", train + validation, test),
     ):
         weekday_means, overall_mean = fit_baselines(training)
         weekday_mae, weekday_rmse = metrics(target, lambda row: weekday_means[row[0].weekday()])

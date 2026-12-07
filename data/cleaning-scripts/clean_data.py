@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Run every cleaning step in order.
 
-Start from the wall-use workbooks with --input-dir, or from an existing
-combined_wall_use_sessions.csv with --sessions. Run a step on its own to see
+Start from the wall-use logs with --input-dir, or from existing sessions CSVs
+(from combine_wall_use_logs.py) with --sessions. Run a step on its own to see
 its full audit summary.
 """
 
@@ -26,18 +26,17 @@ def run(script: str, *args) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     start = parser.add_mutually_exclusive_group(required=True)
-    start.add_argument("--input-dir", type=Path, help="Folder with the wall-use workbooks")
-    start.add_argument("--sessions", type=Path, help="Existing combined_wall_use_sessions.csv")
+    start.add_argument("--input-dir", type=Path, help="Folder with the wall-use logs")
+    start.add_argument("--sessions", type=Path, nargs="+", help="Existing sessions CSV(s)")
     args = parser.parse_args()
 
     sessions = args.sessions
     if args.input_dir:
-        sessions = args.input_dir.expanduser() / "combined_wall_use_sessions.csv"
-        run("combine_wall_use_logs.py", "--input-dir", args.input_dir.expanduser(), "--output", sessions)
-    run("build_data.py", "--source", sessions.expanduser())
-    run("build_break_filtered.py")
+        sessions = [args.input_dir.expanduser() / "combined_wall_use_sessions.csv"]
+        run("combine_wall_use_logs.py", "--input-dir", args.input_dir.expanduser(), "--output", sessions[0])
+    run("build_data.py", "--source", *(path.expanduser() for path in sessions))
     run("build_calendar_cleaned.py")
-    print("Done: updated data/*.csv and data/cleaned-22-23-*/")
+    print("Done: updated data/daily_counts.csv and data/{train,validation,test}.csv")
 
 
 if __name__ == "__main__":

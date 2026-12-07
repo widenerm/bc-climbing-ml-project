@@ -18,11 +18,10 @@ ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "data"
 PLOTS = ROOT / "shap-plots"
 EXPLANATIONS = ROOT / "explainability_results.md"
-PLOT_PREFIXES = {"Validation": "val", "Exploratory test": "exp-test"}
+PLOT_PREFIXES = {"Validation": "val", "Test": "test"}
 SPLITS = ("train", "validation", "test")
-COLUMNS = ["date", "academic_year", "recorded_checkins", "academic_break", "break_types"]
-CLEANED_COLUMNS = ["date", "academic_year", "open", "certain", "closure_reason", *COLUMNS[2:]]
-CLEANED_VARIANTS = ("cleaned-22-23-kept", "cleaned-22-23-removed")
+COLUMNS = ["date", "academic_year", "open", "certain", "closure_reason", "recorded_checkins",
+           "academic_break", "break_types"]
 DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 LAG_DAYS = 364  # 52 weeks earlier: the same weekday at about the same point last year
 WEEK_LAG_DAYS = 7  # the same weekday one week earlier
@@ -35,27 +34,17 @@ PERMUTATION_REPEATS = 30  # shuffles per feature in permutation importance
 
 
 def load(name):
-    return read_rows(f"{name}.csv", COLUMNS)
-
-
-def load_cleaned(variant, name):
-    """Read the open dates of a schedule-cleaned split; closed dates are skipped."""
-    return read_rows(f"{variant}/{name}.csv", CLEANED_COLUMNS, open_only=True)
-
-
-def read_rows(name, columns, open_only=False):
-    """Read (date, visits, on_break, break_type) rows from a CSV under data/."""
-    with (DATA / name).open(newline="", encoding="utf-8") as stream:
+    """Read (date, visits, on_break, break_type) for the open dates of data/<name>.csv."""
+    with (DATA / f"{name}.csv").open(newline="", encoding="utf-8") as stream:
         reader = csv.DictReader(stream)
-        if reader.fieldnames != columns:
-            raise ValueError(f"Unexpected columns in {name}")
+        if reader.fieldnames != COLUMNS:
+            raise ValueError(f"Unexpected columns in {name}.csv")
         rows = []
         for row in reader:
-            if open_only:
-                if row["open"] not in ("yes", "no"):
-                    raise ValueError(f"Open flag on {row['date']} must be yes or no")
-                if row["open"] == "no":
-                    continue
+            if row["open"] not in ("yes", "no"):
+                raise ValueError(f"Open flag on {row['date']} must be yes or no")
+            if row["open"] == "no":
+                continue
             day, visits = date.fromisoformat(row["date"]), int(row["recorded_checkins"])
             if visits < 0:
                 raise ValueError(f"Negative count on {day}")
@@ -203,9 +192,9 @@ def evaluate(training, target, features):
     return (weekday_mae, weekday_rmse, feature_mae, feature_rmse, constant_mae), names, coefficients, dropped
 
 
-def load_dataset(variant=None):
-    """Load the original splits, or a cleaned variant's open dates, with features from that series."""
-    splits = tuple(load(name) if variant is None else load_cleaned(variant, name) for name in SPLITS)
+def load_dataset():
+    """Load the open dates of each split, with features built from the whole series."""
+    splits = tuple(load(name) for name in SPLITS)
     train, validation, test = splits
     if not (train[-1][0] < validation[0][0] < validation[-1][0] < test[0][0]):
         raise ValueError("Splits must be chronological and nonoverlapping")
@@ -398,50 +387,24 @@ def write_explanations(results):
 def main():
     (train, validation, test), features = load_dataset()
     print("Split                Days  Weekday MAE  Weekday RMSE  Feature MAE  Feature RMSE  Constant MAE")
+    fits = (("Validation", train, validation), ("Test", train + validation, test))
     fitted = []
-    for label, training, target in (
-        ("Validation", train, validation),
-        ("Exploratory test", train + validation, test),
-    ):
-        scores, names, coefficients, _ = evaluate(training, target, features)
-        fitted.append((label, names, coefficients))
+    for label, training, target in fits:
+        scores, names, coefficients, dropped = evaluate(training, target, features)
+        fitted.append((label, names, coefficients, dropped))
         print(f"{label:<20} {len(target):>4}" + format_scores(scores))
-    for label, names, coefficients in fitted:
+    for label, names, coefficients, dropped in fitted:
         print(f"\nFeature regression coefficients ({label.lower()} fit)")
         for name, coefficient in zip(names, coefficients):
             print(f"  {name:<34} {coefficient:>8.2f}")
-
-    # Every training dataset is scored on the same cleaned open dates.
-    datasets = {"Original": ((train, validation, test), features)}
-    datasets.update({variant: load_dataset(variant) for variant in CLEANED_VARIANTS})
-    targets = datasets[CLEANED_VARIANTS[0]][0]
-    if any(datasets[variant][0][1:] != targets[1:] for variant in CLEANED_VARIANTS):
-        raise ValueError("Cleaned variants must share validation and test dates")
-    print("\nSchedule-cleaned open dates")
-    print("Split             Training data          Train  Days  Weekday MAE  Weekday RMSE"
-          "  Feature MAE  Feature RMSE  Constant MAE")
-    notes = []
-    for label, index in (("Validation", 1), ("Exploratory test", 2)):
-        target = targets[index]
-        for name, (splits, series_features) in datasets.items():
-            if any(row[0] not in series_features for row in target):
-                raise ValueError(f"{name} has no features for some target dates")
-            training = [row for split in splits[:index] for row in split]
-            scores, _, _, dropped = evaluate(training, target, series_features)
-            print(f"{label:<17} {name:<21} {len(training):>6} {len(target):>5}" + format_scores(scores))
-            if dropped:
-                notes.append(f"{label}, {name}: dropped {', '.join(dropped)} (constant in training)")
-    print(*notes, sep="\n")
+        if dropped:
+            print(f"  Dropped (constant in training): {', '.join(dropped)}")
 
 
     # Start Explainable AI
 
     results = []
-    explainability_fits = (
-        ("Validation", train, validation),
-        ("Exploratory test", train + validation, test),
-    )
-    for label, training, target in explainability_fits:
+    for label, training, target in fits:
         model = ExplainableModel(training, features)
         feature_mae = metrics(target, model.predict)[0]
         explanation = shap_explanation(model, target)

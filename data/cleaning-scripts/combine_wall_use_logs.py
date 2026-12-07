@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Combine the five wall-use workbooks into one session-level CSV.
+"""Combine the wall-use logs (workbooks and a CSV export) into one session-level CSV.
 
-Requires openpyxl (``python -m pip install openpyxl``). By default, reads the
+Workbooks need openpyxl (``python -m pip install openpyxl``). By default, reads the
 named source files from ~/Downloads and writes beside them. Pass
-``--input-dir`` and ``--output`` to use other locations.
+``--input-dir`` and ``--output`` to use other locations, and ``--only`` to read
+some of the sources.
 
 Each output row is a source log row, with source file/sheet/row for audit.
 Columns that a year did not record are blank. Date errors are preserved in
@@ -19,8 +20,6 @@ from datetime import date, datetime, time, timedelta
 from pathlib import Path
 import re
 import unicodedata
-
-from openpyxl import load_workbook
 
 
 @dataclass(frozen=True)
@@ -68,6 +67,12 @@ SOURCES = (
              borrowed_shoes=8, check_in=9, check_out=10, duration=11,
              orientation_or_waiver_updated=12, notes=13),
     ),
+    Source(
+        "Copy of 01 Wall Use Log 2026-2027 - Climbing Log.csv", "Climbing Log", 11, "2026-2027",
+        date(2026, 6, 1), date(2027, 5, 31),
+        dict(date=7, full_name=8, fusion_tap=9, shoe_size=10, check_in=11,
+             check_out=12, duration=13, notes=14),
+    ),
 )
 
 FIELDS = (
@@ -103,7 +108,7 @@ def as_text(value) -> str:
     return str(value).strip()
 
 
-def parse_date(value) -> date | None:
+def parse_date(value, start_year: int | None = None) -> date | None:
     if isinstance(value, datetime):
         return value.date()
     if isinstance(value, date):
@@ -115,6 +120,14 @@ def parse_date(value) -> date | None:
                 return datetime.strptime(value, fmt).date()
             except ValueError:
                 pass
+        parts = value.split("/")
+        if start_year and len(parts) == 2 and all(p.isdigit() for p in parts):
+            # Year-less M/D dates: June to December fall in the academic year's first year.
+            month, day = map(int, parts)
+            try:
+                return date(start_year if month >= 6 else start_year + 1, month, day)
+            except ValueError:
+                return None
     return None
 
 
@@ -124,8 +137,8 @@ def parse_time(value) -> time | None:
     if isinstance(value, time):
         return value
     if isinstance(value, str):
-        value = value.strip()
-        for fmt in ("%H:%M:%S.%f", "%H:%M:%S", "%H:%M"):
+        value = " ".join(value.replace("\u202f", " ").split())
+        for fmt in ("%H:%M:%S.%f", "%H:%M:%S", "%H:%M", "%I:%M %p", "%I:%M:%S %p"):
             try:
                 return datetime.strptime(value, fmt).time()
             except ValueError:
@@ -139,6 +152,11 @@ def duration_seconds(value) -> float | None:
     if isinstance(value, time):
         return (value.hour * 3600 + value.minute * 60 + value.second
                 + value.microsecond / 1_000_000)
+    if isinstance(value, str):
+        parts = value.strip().split(":")
+        if len(parts) == 3 and all(p.isdigit() for p in parts):
+            hours, minutes, seconds = map(int, parts)
+            return hours * 3600 + minutes * 60 + seconds
     return None
 
 
@@ -171,7 +189,7 @@ def convert_row(source: Source, row_number: int, cells: tuple) -> dict | None:
     raw_in = get("check_in")
     raw_out = get("check_out")
     raw_duration = get("duration")
-    parsed_date = parse_date(raw_date)
+    parsed_date = parse_date(raw_date, source.earliest.year)
     parsed_in = parse_time(raw_in)
     parsed_out = parse_time(raw_out)
     recorded = duration_seconds(raw_duration)
@@ -228,7 +246,7 @@ def convert_row(source: Source, row_number: int, cells: tuple) -> dict | None:
         flags.append("missing_usable_duration")
 
     secondary = get("secondary_date")
-    secondary_parsed = parse_date(secondary)
+    secondary_parsed = parse_date(secondary, source.earliest.year)
     if secondary is not None and secondary_parsed != parsed_date:
         flags.append("secondary_date_disagrees")
 
@@ -270,31 +288,51 @@ def convert_row(source: Source, row_number: int, cells: tuple) -> dict | None:
     return result
 
 
-def combine(input_dir: Path, output: Path) -> None:
-    missing = [s.filename for s in SOURCES if not (input_dir / s.filename).is_file()]
+def csv_value(text: str):
+    """Map a CSV export cell to what openpyxl would return: None, a bool or stripped text."""
+    text = text.strip()
+    return {"": None, "TRUE": True, "FALSE": False}.get(text, text)
+
+
+def read_rows(path: Path, sheet: str):
+    """Yield every row of a source as a tuple of cell values."""
+    if path.suffix.lower() == ".csv":
+        with path.open(newline="", encoding="utf-8-sig") as stream:
+            for row in csv.reader(stream):
+                yield tuple(csv_value(value) for value in row)
+        return
+    from openpyxl import load_workbook
+    workbook = load_workbook(path, read_only=True, data_only=True)
+    try:
+        yield from workbook[sheet].values
+    finally:
+        workbook.close()
+
+
+def combine(input_dir: Path, output: Path, only: list[str] | None = None) -> None:
+    sources = [s for s in SOURCES if not only or s.filename in only]
+    unknown = set(only or ()) - {s.filename for s in SOURCES}
+    if unknown:
+        raise ValueError("Not a listed source: " + ", ".join(sorted(unknown)))
+    missing = [s.filename for s in sources if not (input_dir / s.filename).is_file()]
     if missing:
-        raise FileNotFoundError("Missing source workbook(s): " + ", ".join(missing))
+        raise FileNotFoundError("Missing source file(s): " + ", ".join(missing))
     output.parent.mkdir(parents=True, exist_ok=True)
     total = 0
     with output.open("w", newline="", encoding="utf-8-sig") as stream:
         writer = csv.DictWriter(stream, fieldnames=FIELDS)
         writer.writeheader()
-        for source in SOURCES:
-            workbook = load_workbook(input_dir / source.filename, read_only=True, data_only=True)
-            try:
-                sheet = workbook[source.sheet]
-                count = 0
-                for row_number, cells in enumerate(sheet.values, start=1):
-                    if row_number < source.first_row:
-                        continue
-                    record = convert_row(source, row_number, cells)
-                    if record is not None:
-                        writer.writerow(record)
-                        count += 1
-                total += count
-                print(f"{source.filename}: {count:,} sessions")
-            finally:
-                workbook.close()
+        for source in sources:
+            count = 0
+            for row_number, cells in enumerate(read_rows(input_dir / source.filename, source.sheet), start=1):
+                if row_number < source.first_row:
+                    continue
+                record = convert_row(source, row_number, cells)
+                if record is not None:
+                    writer.writerow(record)
+                    count += 1
+            total += count
+            print(f"{source.filename}: {count:,} sessions")
     print(f"Wrote {total:,} sessions to {output}")
 
 
@@ -302,9 +340,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input-dir", type=Path, default=Path.home() / "Downloads")
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--only", nargs="+", metavar="FILE", help="Read only these source files")
     args = parser.parse_args()
     output = args.output or args.input_dir / "combined_wall_use_sessions.csv"
-    combine(args.input_dir.expanduser(), output.expanduser())
+    combine(args.input_dir.expanduser(), output.expanduser(), args.only)
 
 
 if __name__ == "__main__":
