@@ -19,6 +19,7 @@ WEEK_LAG_DAYS = 7  # the same weekday one week earlier
 ROLLING_DAYS = 5  # previous recorded dates averaged; removed dates are skipped
 MIN_BREAK_DAYS = 5  # a break type gets its own feature only with this many training dates
 FINALS_DAYS = 7  # the last days of each term, approximating the exam period
+TERM_START_DAYS = 7  # the first days of each term, when visits spike
 
 
 def load(name):
@@ -83,6 +84,7 @@ def history(rows, terms):
             "spring": term is not None and term[0].month < 6,
             "term_weeks": 0.0 if term is None else (day - term[0]).days / 7,
             "finals": term is not None and (term[1] - day).days < FINALS_DAYS,
+            "term_start": term is not None and (day - term[0]).days < TERM_START_DAYS,
         }
     return features
 
@@ -99,6 +101,7 @@ def design(row, features, break_types):
         "spring term": float(known["spring"]),
         "weeks into term": known["term_weeks"],
         f"last {FINALS_DAYS} days of term": float(known["finals"]),
+        f"first {TERM_START_DAYS} days of term": float(known["term_start"]),
         f"visits {LAG_DAYS} days earlier": 0.0 if lag is None else lag,
         f"no record {LAG_DAYS} days earlier": float(lag is None),
         f"visits {WEEK_LAG_DAYS} days earlier": 0.0 if week_lag is None else week_lag,
