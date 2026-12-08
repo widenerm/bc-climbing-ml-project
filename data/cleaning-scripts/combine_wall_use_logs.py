@@ -194,17 +194,8 @@ def convert_row(source: Source, row_number: int, cells: tuple) -> dict | None:
     parsed_out = parse_time(raw_out)
     recorded = duration_seconds(raw_duration)
 
-    # Formula-filled columns extend beyond the actual visit log in some files.
-    # Keep incomplete visits when a dated row has a manually entered field.
-    entered_fields = ("online_waiver", "signed_waiver_status", "waiver_type",
-                      "fusion_tap", "borrowed_shoes", "shoe_size",
-                      "orientation_staff", "orientation_or_waiver_updated")
-    entered_detail = any(
-        get(field) is True
-        or (not isinstance(get(field), bool) and bool(as_text(get(field))))
-        for field in entered_fields
-    )
-    if not name and not (parsed_date and (parsed_in or parsed_out or entered_detail)):
+    # Skip formula-filled blank rows: keep a row with a name, or a date and a time.
+    if not name and not (parsed_date and (parsed_in or parsed_out)):
         return None
 
     flags = []
