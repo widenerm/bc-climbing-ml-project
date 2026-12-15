@@ -4,27 +4,50 @@
 \subsection{Data and preprocessing}
 \label{sec:data}
 
-\paragraph{Source.}
-The wall keeps a sign-in log for each academic year (Excel workbooks, and a Google Sheets export for 2026--27).
-Entries contain names, so the raw logs stay outside the repository.
-A three-step pipeline merges the logs into one private file, counts for each date the entries that fall in the expected academic period and carry a check-in or check-out time, and writes only the date and its count.
-Dates with no qualifying entry get a count of 0.
-The result covers 1{,}562 days from 29 August 2022 to 7 December 2026, with 18{,}075 recorded visits.
+The logs record single visits, but we forecast daily totals, so we build the target in three steps, one script each.
+
+\paragraph{The logs.}
+The wall keeps a sign-in log for each academic year (Excel workbooks), in which each row is one visit with a date, a name, and check-in and check-out times.
+Because of the names, the raw logs stay outside the repository.
+
+\paragraph{Step 1: merge the logs.}
+The columns change from year to year, so \texttt{combine\_wall\_use\_logs.py} maps every log onto the same columns and writes one private file of 18{,}203 rows.
+Some rows have no usable date, or one outside the period their log covers.
+The next step removes them, because guessing the correct date could add a visit to the wrong day.
+
+\paragraph{Step 2: count visits per day.}
+\texttt{build\_data.py} counts a row as a visit if its date falls in the period its log covers and it has a check-in or check-out time.
+One time is enough to show that someone came; requiring both would lose 646 visits with no check-out time.
+This rule removes 57 rows for their date and 71 with no time, leaving 18{,}075 visits.
+
+The script then writes only each date and its count, dropping names and times.
+Dates with no visits get a count of 0, giving 1{,}562 consecutive days from 29 August 2022 to 7 December 2026.
 Our target, \emph{recorded check-ins}, is therefore a count of log entries, not a head count: a visitor who was never logged is invisible to us.
 
-\paragraph{Open and closed days.}
-We keep academic-year dates only, from the first day of fall classes to the last spring exam; the wall opens mostly by request in summer.
-Each date is labeled open or closed from the climbing-wall and recreation-center calendars, which begin on 24 August 2023.
-Where the calendars are silent (4--15 January 2024, 7 December 2025 and 8--11 September 2026; 17 dates in total), rules that copy the 2023--24 closure pattern decide, and the row is flagged as uncertain.
-A date's own count never decides its status.
-An earlier version of our data kept break days only if they had visits, which selects on the outcome; under the current rule, open days with zero visits stay in (6 in training, 5 in validation), and the 9 closed days that do have logged visits stay out.
-Models train and score on open days only.
-We drop 2022--23, which no calendar covers, so its open days could only be guessed; training without it also scored better on validation (feature-regression MAE 6.10 against 6.18 with it, a comparison recorded in the repository's \texttt{results.md}); on test the order was reversed (6.23 against 6.01), which we report but did not act on.
-The fall 2026 test term ends on 6 December, the last fully logged day.
-In all, 881 academic-year dates are kept, of which 656 are open, with 14{,}603 visits.
-\cref{fig:series} shows the series and \cref{tab:data} the splits.
+\paragraph{Step 3: choose the dates and label them open or closed.}
+After step 2, 615 days have a count of 0, and the logs do not indicate whether the wall was closed on a given day or open with nobody showing up.
+\texttt{build\_calendar\_cleaned.py} decides this from published calendars, never from the counts.
+Using the counts would select on the outcome: an earlier version of our data kept break days only if they had visits, which hid the quiet ones from the models.
 
-\begin{table}[t]
+We first remove summer, when the wall opens mostly by request, and keep the first day of fall classes through the last spring exam.
+For these days, our main sources are the wall's own calendar and the recreation center's, which shows when the whole building is closed.
+Both begin on 24 August 2023, so they do not cover 2022--23.
+
+We tried to label 2022--23 from breaks and holidays in the university's academic calendar and catalogs and from the home football schedule, assuming that the wall closed as it did in 2023--24.
+These labels were all educated guesses, and the feature regression scored worse on validation with that year than without it (MAE 6.18 against 6.10; see \texttt{results.md} in the repository), so we dropped it.
+
+The academic calendar still decides the 17 later days on which the wall's calendars are silent (4--15 January 2024, 7 December 2025 and 8--11 September 2026).
+It marks 12 closed, all in winter break, and 5 open, and we flag all 17 as uncertain.
+The wall and recreation-center calendars supply the other 213 closed days.
+
+The fall 2026 test term ends on 6 December, the last fully logged day, leaving 881 days in total.
+Open days with zero visits stay in (6 in training, 5 in validation), and the 9 closed days with logged visits stay out.
+
+\paragraph{The final split.}
+Of the 881 days, 656 are open, with 14{,}603 visits; models train and score on these only.
+\cref{fig:series} shows the series and \cref{tab:data} the training, validation and test sets.
+
+\begin{table}[!h]
   \centering
   \small
   \setlength{\tabcolsep}{5pt}

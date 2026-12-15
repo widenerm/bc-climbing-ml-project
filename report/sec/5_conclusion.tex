@@ -2,20 +2,23 @@
 \label{sec:conclusion}
 
 \paragraph{Take-away.}
-For next-day forecasting of a small facility's traffic, a linear regression on the academic calendar and recent visits is as good as anything we tried: on the 2025--26 validation year it cut error by 19\% relative to a day-of-week baseline, matched a seasonal ARIMA within noise, and was not beaten by tuned random forests or gradient boosting.
-Its lead over ARIMA comes entirely from knowledge the series alone does not contain, the competition calendar, and its coefficients agree with what we knew about the wall (club night, term starts, quiet Sundays).
-The fall 2026 test term shows the limit of that knowledge: when weekday visits fell 12\% below the previous fall and the weekends disappeared, no model was distinguishable from the training mean; ARIMA had the lowest test error and a third of the regression's bias.
+Calendar features and recent visits go a long way in next-day forecasting for a small facility: on the 2025--26 validation year, our linear regression cut error by 19\% relative to a day-of-week baseline.
+It matched a seasonal ARIMA within noise and matched or beat every more flexible learner we tried, including tuned random forests and gradient boosting, while staying easy to explain.
+Its lead over ARIMA comes entirely from the competition calendar, which the series alone does not contain, and its coefficients agree with what we knew about the wall (club night, term starts, quiet Sundays).
+These gains did not carry over to the fall 2026 test term.
 
 \paragraph{Limitations.}
-The data are small (403 training days, 66 test days), so many differences, including the regression's edge over ARIMA and every test comparison, are within bootstrap noise, and our day-level bootstrap ignores serial correlation.
-A single validation year decided every choice.
-The target counts log entries, so days nobody logged look like empty days.
-The competition effect rests on one training event in the validation run.
-The open and closed labels come from calendar snapshots read after the fact, so some closures may not have been known a day ahead.
-Finally, the model is conditional on the published schedule and one day ahead: it cannot predict closures or plan staffing a week out.
+The test term was a new regime: weekday visits fell 12\% below the previous fall, and the wall closed on weekends except for one competition Saturday.
+No model was distinguishable from the training mean, ARIMA had the lowest error and a third of the regression's bias, and the term says almost nothing about weekend forecasts.
+The data are also small: 656 open days, after we dropped 2022--23 for a better validation MAE.
+Many differences, including the regression's edge over ARIMA, are within bootstrap noise, and the bootstrap ignores serial correlation.
+A single validation year decided every choice, and the competition effect in that run rests on one training event.
+The model forecasts one day ahead only: it needs the previous open day's count, so it cannot plan staffing a week out, and it relies on the published schedule, so it cannot predict closures.
+Our open and closed labels come from calendar snapshots read after the fact, so some closures may not have been known a day ahead.
+Finally, the target counts daily check-ins, not crowding: days nobody logged look empty, and the logged times are not reliable enough for an hourly schedule.
 
 \paragraph{Future work.}
-A rolling-origin evaluation, training through each term and forecasting the next, would give several test periods instead of one.
+More semesters of data would allow a rolling-origin evaluation, training through each term and forecasting the next, with several test periods instead of one.
 A fuller event list, covering club events and whatever caused spikes such as the 49-visit Friday in February 2026, would target the largest errors.
-Combining the regression with a level-adaptive component, for example by using its features as exogenous regressors in the ARIMA model or by weighting recent terms more heavily, could address the fall 2026 shift.
-Multi-day forecasts that use only calendar features and older lags, with prediction intervals from residual quantiles, would make the model useful for weekly scheduling.
+A level-adaptive component, such as an ARIMA model with the regression's features as exogenous regressors or heavier weights on recent terms, could address the fall 2026 shift.
+Longer horizons, using only calendar features and older lags with prediction intervals from residual quantiles, would support weekly scheduling, and hourly schedules could follow once the check-in times are fixed.
