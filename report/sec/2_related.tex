@@ -1,0 +1,31 @@
+\section{Related Work}
+\label{sec:related}
+
+\paragraph{Statistical forecasting of daily counts.}
+The Box--Jenkins family of ARIMA models, including seasonal variants with differencing at the seasonal lag, is the classical approach to series with a weekly cycle \cite{box2015time}.
+Exponential smoothing is the other main tradition \cite{gardner1985exponential}; a seasonal ARIMA with a seasonal moving-average term close to $-1$ behaves much like a slowly updated per-weekday level \cite{hyndman2021forecasting}.
+Writing these models in state-space form lets the Kalman filter skip missing observations exactly \cite{durbin2012time}, which we rely on for closed days and summers.
+Large forecasting competitions have repeatedly found that such statistical methods are hard to beat: in M4, pure machine-learning methods performed poorly compared with statistical and combined approaches \cite{makridakis2018m4}, and in a related study machine-learning methods underperformed statistical ones on monthly series \cite{makridakis2018statistical}.
+Our ARIMA is a direct instance of this tradition; our regression tests whether calendar knowledge adds to it.
+
+\paragraph{Regression with calendar features.}
+When demand is driven by known events, regression on calendar indicators is a common alternative.
+Prophet decomposes a series into trend, seasonality and a user-supplied holiday component \cite{taylor2018forecasting}.
+Daily emergency-department volumes have been forecast with calendar-based regression and seasonal ARIMA \cite{jones2008forecasting}.
+The bike-sharing dataset of Fanaee-T and Gama \cite{fanaeet2014event} pairs daily rental counts with calendar and weather features and is a standard testbed for this kind of model.
+Closest to our setting are studies of recreation sites: day of the week, season and weather explain most of the variance in daily use of an urban forest recreation site \cite{dwyer1988predicting}, and time-series models of daily ski-area visits find strong weather and calendar effects \cite{hamilton2007ski,malasevska2017modelling}.
+We found no peer-reviewed study of campus recreation or climbing-gym attendance.
+Our feature regression follows this line, with the academic calendar (term weeks, breaks, finals) and club and competition events taking the place of weather and public holidays.
+
+\paragraph{Flexible learners on small tabular data.}
+Random forests \cite{breiman2001random} and gradient-boosted trees \cite{friedman2001greedy,ke2017lightgbm} outperform deep learning on medium-sized tabular benchmarks \cite{grinsztajn2022why}, but their extra flexibility costs variance when data are scarce \cite{hastie2009elements}.
+With about 400 training days, we test whether that trade pays off here.
+
+\paragraph{Evaluating forecasts.}
+Out-of-sample evaluation must respect time order \cite{tashman2000out}, and cross-validation schemes adapted to time series are an alternative when data are short \cite{bergmeir2012use}; we use a single chronological split, which mirrors deployment and keeps the 2026 regime change in the test period.
+Leakage, where information unavailable at prediction time enters training or evaluation, is a common way to obtain over-optimistic results \cite{kaufman2012leakage}; dropping days by their outcome is one such route, which our calendar-based labeling avoids.
+We report MAE, a scale-dependent measure suited to comparing methods on a single series \cite{hyndman2006another}, and use the bootstrap \cite{efron1993introduction} to show how uncertain the differences are.
+
+\paragraph{Explaining predictions.}
+SHAP \cite{lundberg2017unified} unifies several attribution methods around Shapley values \cite{shapley1953value}, and aggregating local SHAP values gives global importance summaries \cite{lundberg2020local}.
+Permutation importance originates with random forests \cite{breiman2001random} and has been generalized to model-class reliance \cite{fisher2019all}, but permuting correlated features forces a model to extrapolate \cite{hooker2021unrestricted}, which motivates our use of refit-based (drop-column) importance alongside it.
