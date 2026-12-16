@@ -84,8 +84,8 @@ To show how uncertain a difference between two models is, we give 95\% paired-bo
 The resampling treats days as independent; serial correlation means the true intervals are somewhat wider.
 
 \paragraph{Hyperparameters.}
-The feature regression uses fixed, prespecified features (like lags) without hyperparameter tuning.
-ARIMA orders are selected through a 90-day validation window within the training set, then refitted on all training observations. The selected orders are $(2,0,1)\times(0,1,1)_7$ for validation and $(1,0,1)\times(0,1,1)_7$ for testing. Poisson regression uses an $\ell_2$ penalty of $10^{-3}$. Random forest and gradient boosting are evaluated with both fixed settings and grid-searched hyperparameters. Tuning uses an internal chronological split (Fall 2023–Spring 2024 training; Fall 2024–Spring 2025 validation), with 24 random forest and 48 gradient boosting configurations. All random seeds are zero.
+The feature regression has no tuned hyperparameters: OLS is unpenalized, and its window lengths and five-day break-type minimum were set by hand.
+ARIMA orders are selected through a 90-day validation window within the training set, then refitted on all training observations. The selected orders are $(2,0,1)\times(0,1,1)_7$ for validation and $(1,0,1)\times(0,1,1)_7$ for testing. Poisson regression uses an $\ell_2$ penalty of $10^{-3}$. Random forest and gradient boosting run once with fixed settings (forest: 500 trees, $\geq$5 days per leaf; boosting: depth 3, learning rate 0.05, 300 iterations, $\geq$20 days per leaf) and once tuned by grid search over 24 and 48 configurations on an inner chronological split (fit Fall 2023--Spring 2024, score Fall 2024--Spring 2025). All random seeds are zero.
 
 \subsection{Main comparison}
 \label{sec:results}
@@ -161,6 +161,8 @@ On validation no removal helps.
 Removing the term features as a group (+0.32) or the five-day average (+0.17) raises validation MAE with an interval that excludes zero.
 Removing the 7-day lag (+0.18) or the competition flag (+0.26) gives intervals whose lower end rounds to zero, so these are borderline; only two validation days are competitions.
 The individual first-week and last-week flags, the break flag and the 364-day lag make no measurable difference once the rest of the model is present (\cref{sec:xai} discusses why).
+The 364-day lag is learned from 2024--25 alone, as no 2023--24 day has a record a year earlier.
+Development runs on an earlier version of the data (\cref{sec:data}) agree: there, it and the last-week flag were the only groups whose removal did not raise validation error.
 On test, dropping the 364-day lag lowers MAE to 5.82, consistent with last year's counts carrying the busier 2025 level into a quieter term (\cref{sec:failures}); we report this but did not act on it, since validation did not show it.
 
 \subsection{Do more flexible models help?}
