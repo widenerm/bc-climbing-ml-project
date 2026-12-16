@@ -1,0 +1,23 @@
+\section{Introduction}
+\label{sec:intro}
+
+A university climbing wall is a small facility with a strongly patterned but noisy demand.
+At Boston College (BC) the wall is busiest on Wednesdays, when the climbing club meets for its climb night, and quietest on Sundays; it is crowded in the first week of each term and much quieter during finals.
+Staffing and event planning depend on how many climbers to expect.
+A reliable estimate of tomorrow's traffic is therefore useful for planning and improving climber experience.
+
+We ask one specific question: \emph{given that the wall is scheduled to be open tomorrow, how many recorded check-ins will it have?}
+The question is one day ahead and conditional on the published schedule.
+Forecasts may use any visit count up to the previous open day and any calendar fact published in advance (term dates, academic breaks, competitions), but never the day's own count.
+
+Three properties of the data make the task harder than its size suggests.
+First, the series is short: the training split has 403 open days.
+Second, data contains gaps, since the wall closes for breaks, some weekends and the whole summer.
+Third, the data experienced a regime shifts in Fall 2026. The wall closed for regular hours every weekend, and weekday visits were 12\% below Fall 2025.
+Each of these invites a mistake: overfitting, leaking information through the way closed days are removed, or trusting a validation score that does not carry into the next term. Our contributions are:
+\begin{itemize}
+  \item \textbf{A leakage-safe dataset.} A scripted pipeline turns private sign-in logs into identity-free daily counts and labels each academic-year date open or closed from the wall and recreation-center calendars, never from its visit count, so zero-visit open days stay in the data (\cref{sec:data}).
+  \item \textbf{A controlled comparison.} Under a chronological split we compare two baselines, a seasonal ARIMA and a linear feature regression, with paired-bootstrap intervals, a feature-group ablation, and four more flexible learners, two of them tuned without touching validation (\cref{sec:results,sec:ablation,sec:flexible}).
+  \item \textbf{Explanations and failure analysis.} Four attribution methods (standardized effects, SHAP, permutation and drop-column importance) are checked against what we already knew about the wall, and we show where each model fails: a level shift in fall 2026, unlogged closures and unlisted events (\cref{sec:xai,sec:failures}).
+\end{itemize}
+Code, anonymized daily counts and the scripts behind the results are available in our repository.\footnote{\url{https://github.com/widenerm/bc-climbing-ml-project}}

@@ -1,0 +1,43 @@
+% CVPR 2026 Paper Template; see https://github.com/cvpr-org/author-kit
+% Final project report, CSCI 3345, Boston College. Compile with pdflatex + bibtex (or upload this folder to Overleaf).
+
+\documentclass[10pt,twocolumn,letterpaper]{article}
+
+%%%%%%%%% PAPER TYPE: final (camera-ready, non-anonymous) version
+\usepackage{cvpr}              % To produce the CAMERA-READY version
+% \usepackage[review]{cvpr}      % To produce the REVIEW version
+% \usepackage[pagenumbers]{cvpr} % To force page numbers, e.g. for an arXiv version
+
+% Import additional packages in the preamble file, before hyperref
+\input{preamble}
+
+\definecolor{cvprblue}{rgb}{0.21,0.49,0.74}
+\usepackage[pagebackref,breaklinks,colorlinks,allcolors=cvprblue]{hyperref}
+
+\def\paperID{*****}
+\def\confName{CVPR}
+\def\confYear{2026}
+
+\title{Forecasting Next-Day Visits to the Boston College Climbing Wall:\\Calendar-Aware Regression, Seasonal ARIMA, and Where Both Fail}
+
+\author{Julie Compston \qquad Halit Ozgur \qquad Michael Tran \qquad Michael Widener\\
+Boston College, CSCI 3345 Final Project\\
+{\small\url{https://github.com/widenerm/bc-climbing-ml-project}}
+}
+
+\begin{document}
+\maketitle
+\input{sec/0_abstract}
+\input{sec/1_intro}
+\input{sec/2_related}
+\input{sec/3_method}
+\input{sec/4_experiments}
+\input{sec/5_conclusion}
+\input{sec/6_contribution}
+{
+    \small
+    \bibliographystyle{ieeenat_fullname}
+    \bibliography{main}
+}
+
+\end{document}
