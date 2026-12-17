@@ -8,7 +8,7 @@
   \label{fig:series}
 \end{figure*}
 
-\paragraph{Problem setup.}
+\emph{Problem setup.}
 Let $\mathcal{O}$ be the set of dates on which the wall is scheduled to be open and $y_t$ the number of recorded check-ins on an open date $t$.
 A forecaster outputs $\yhat_t$ using only the calendar and the counts $\{y_s : s \in \mathcal{O},\, s < t\}$.
 Every model below is fitted on a training set of open dates $\mathcal{T}$ and scored on a later target set $\mathcal{V}$ by mean absolute error, $\mathrm{MAE} = |\mathcal{V}|^{-1}\sum_{t\in\mathcal{V}} |\yhat_t - y_t|$, in visits per open day.
@@ -30,7 +30,7 @@ Every model below is fitted on a training set of open dates $\mathcal{T}$ and sc
 \end{algorithmic}
 \end{algorithm}
 
-\paragraph{Feature regression.}
+\emph{Feature regression.}
 Our main model is ordinary least squares on calendar and lagged-count features,
 \begin{equation}
   \yhat_t = \beta_0 + \sum_{j=1}^{k} \beta_j x_{t,j}, \qquad
@@ -51,7 +51,7 @@ Two fixed rules keep the fit stable, though neither fired: a break type gets its
 The first five training days lack a five-day average and are left out.
 
 
-\paragraph{Seasonal ARIMA.}
+\emph{Seasonal ARIMA.}
 As a comparison model that sees no calendar information and is slightly more complex than the baselines, we fit a seasonal ARIMA with a weekly period \cite{hyndman2008automatic},
 \begin{equation}
   \phi(B)\,\Phi(B^7)\,(1-B)^d\,(1-B^7)^D\, y_t = c + \theta(B)\,\Theta(B^7)\,\varepsilon_t ,
@@ -63,7 +63,7 @@ We use the SARIMAX class of \texttt{statsmodels} with no exogenous regressors, s
 The order is chosen from 36 candidates, $(p,d,q) \in \{0,1,2\}\times\{0,1\}\times\{0,1\}$ crossed with $(P,D,Q) \in \{(0,0,0),(1,0,0),(0,1,1)\}$: each candidate is fitted by maximum likelihood on the training series minus its last 90 calendar days and scored by one-step-ahead MAE on those 90 days.
 The winner is refitted on all training data, its parameters are frozen, and the filter is run through the target period so that each forecast uses only earlier observations.
 
-\paragraph{More flexible learners.}
+\emph{More flexible learners.}
 To test whether the linear form of the least square regression was limiting, we fit four additional models with nonlinear capacities on the same 17 features (plus 18 interaction columns for the first) with \texttt{scikit-learn}:
 OLS with weekday interactions (each weekday indicator multiplied by the spring-term flag, weeks into term and the break flag);
 Poisson regression with a log link, which respects the count nature of $y_t$;
@@ -71,7 +71,7 @@ a random forest \cite{breiman2001random};
 and histogram gradient boosting \cite{friedman2001greedy}.
 The tree models are run once with fixed, hand-chosen settings and once tuned on a grid; \cref{sec:hyper} gives both.
 
-\paragraph{Explainable AI methods.}
+\emph{Explainable AI methods.}
 We explain the feature regression in four ways.
 The \emph{standardized effect} $\hat\beta_j\,\mathrm{sd}(x_j)$ is the change in forecast per training standard deviation of feature $j$.
 \emph{SHAP} values attribute each forecast to features using Shapley values; for a linear model with independent features they are exact and cheap,

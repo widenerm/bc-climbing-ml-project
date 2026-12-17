@@ -6,16 +6,16 @@
 
 The logs record single visits, but we forecast daily totals, so we build the target in three steps, one script each.
 
-\paragraph{The logs.}
+\emph{The logs.}
 The wall keeps a sign-in log for each academic year (Excel workbooks), in which each row is one visit with a date, a name, and check-in and check-out times.
 Because of privacy obligations related to climber names, the raw logs are excluded from the repository.
 
-\paragraph{Step 1: merge the logs.}
+\emph{Step 1: merge the logs.}
 The columns change from year to year, so \texttt{combine\_wall\_use\_logs.py} maps every log onto the same columns and writes one private file of 18{,}203 rows.
 Some rows have no usable date, or one outside the period their log covers.
 The next step removes them, because guessing the correct date could add a visit to the wrong day.
 
-\paragraph{Step 2: count visits per day.}
+\emph{Step 2: count visits per day.}
 \texttt{build\_data.py} counts a row as a visit if its date falls in the period its log covers and it has a check-in or check-out time.
 One time is enough to show that someone came; requiring both would lose 646 visits with no check-out time.
 This rule removes 57 rows for their date and 71 with no time, leaving 18{,}075 visits.
@@ -24,7 +24,7 @@ The script then writes only each date and its count, dropping names and times.
 Dates with no visits get a count of 0, giving 1{,}562 consecutive days from 29 August 2022 to 7 December 2026.
 Our target, \emph{recorded check-ins}, is therefore a count of log entries, not a head count: a visitor who was never logged is invisible to us.
 
-\paragraph{Step 3: choose the dates and label them open or closed.}
+\emph{Step 3: choose the dates and label them open or closed.}
 After step 2, 615 days have a count of 0, and the logs do not indicate whether the wall was closed on a given day or open with nobody showing up.
 \texttt{build\_calendar\_cleaned.py} decides this from published calendars, never from the counts.
 Using the counts would select on the outcome: an earlier version of our data kept break days only if they had visits, which hid the quiet ones from the models.
@@ -43,7 +43,7 @@ The wall and recreation-center calendars supply the other 213 closed days.
 The Fall 2026 test term ends on 6 December, the last fully logged day, leaving 881 days in total.
 Open days with zero visits stay in (6 in training, 5 in validation), and the 9 closed days with logged visits stay out.
 
-\paragraph{The final split.}
+\emph{The final split.}
 Of the 881 days, 656 are open, with 14{,}603 visits; models train and score on these only.
 \cref{fig:series} shows the series and \cref{tab:data} the training, validation and test sets.
 Every model is fitted on train and scored on validation; all decisions, including the choice of final model, the features and the exclusion of 2022--23, were made on this run.
@@ -72,18 +72,18 @@ A random split that disregarded temporal structure would place a test day betwee
 \subsection{Baselines.}
 The \emph{constant} baseline predicts the mean of $y_t$ over $\mathcal{T}$.
 The \emph{day-of-week} baseline predicts the training mean of the target date's weekday.
-Both are least-squares fits: the constant is OLS with an intercept only, and the weekday means are OLS on seven one-hot weekday indicators, whose Gram matrix $X^\top X$ is diagonal, so each coefficient is solved separately and equals that weekday's mean.
-The day-of-week baseline is the bar a useful model must clear, since the weekly cycle is the strongest single pattern in the data.
+The constant baseline is OLS with an intercept only, and the weekday means are OLS on seven one-hot weekday indicators, whose Gram matrix $X^\top X$ is diagonal, so each coefficient is solved separately and equals that weekday's mean.
+The day-of-week baseline is the bar a useful model must clear, since the weekly cycle is the strongest pattern in the data.
 
 \subsection{Metrics and hyperparameters}
 \label{sec:hyper}
 
-\paragraph{Metrics.}
+\emph{Metrics.}
 We report MAE (the primary metric, in visits per open day), RMSE (to expose large misses) and mean signed error (forecast minus actual, to expose bias).
 To show how uncertain a difference between two models is, we give 95\% paired-bootstrap intervals for the difference in MAE, resampling target days with replacement 5{,}000 times.
 The resampling treats days as independent; serial correlation means the true intervals are somewhat wider.
 
-\paragraph{Hyperparameters.}
+\emph{Hyperparameters.}
 The feature regression is not tuned; its windows and thresholds were set by hand.
 ARIMA orders are selected through a 90-day validation window within the training set, then refitted on all training observations. The selected orders are $(2,0,1)\times(0,1,1)_7$ for validation and $(1,0,1)\times(0,1,1)_7$ for testing. Poisson regression uses an $\ell_2$ penalty of $10^{-3}$. Random forest and gradient boosting run once with fixed settings (forest: 500 trees, $\geq$5 days per leaf; boosting: depth 3, rate 0.05, 300 rounds, $\geq$20 days per leaf) and once tuned over 24 and 48 grid settings, fit on 2023--24 and scored on 2024--25. All random seeds are zero.
 
