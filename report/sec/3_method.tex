@@ -15,7 +15,7 @@ Every model below is fitted on a training set of open dates $\mathcal{T}$ and sc
 \cref{alg:protocol} summarizes the protocol shared by all models.
 
 \begin{algorithm}[t]
-\caption{One-day-ahead fit-and-score protocol, run twice: for validation ($\mathcal{T}$ = train, $\mathcal{V}$ = validation) and once at the end for testing ($\mathcal{T}$ = train $\cup$ validation, $\mathcal{V}$ = test).}
+\caption{One-day-ahead fit-and-score protocol, run twice: once for validation ($\mathcal{T}$ = train, $\mathcal{V}$ = validation) and once, at the end, for testing ($\mathcal{T}$ = train $\cup$ validation, $\mathcal{V}$ = test).}
 \label{alg:protocol}
 \small
 \begin{algorithmic}[1]
@@ -47,7 +47,7 @@ visits seven days earlier and 364 days earlier (the same weekday one week and 52
 and the mean of the previous five open days.
 The 7- and 364-day lags read exactly that earlier date; when that date was closed or out of range, the lag is 0 and the indicator absorbs the gap; the five-day average uses the five previous open days and can span a break or the summer.
 Training visits average 26.4 a day in a term's first four weeks and 14.2 from week 16.
-Two fixed rules keep the fit stable, though neither fired: a break type gets its own indicator only with at least five open training days, and a feature constant in training is dropped, since it cannot be separated from the intercept.
+Two fixed rules keep the fit stable: a break type (such as fall break or Easter) gets its own indicator only with at least five open training days, which none reaches in either fit, and a feature constant in training is dropped, since it cannot be separated from the intercept (none was).
 The first five training days lack a five-day average and are left out.
 
 
@@ -64,7 +64,7 @@ The order is chosen from 36 candidates, $(p,d,q) \in \{0,1,2\}\times\{0,1\}\time
 The winner is refitted on all training data, its parameters are frozen, and the filter is run through the target period so that each forecast uses only earlier observations.
 
 \emph{More flexible learners.}
-To test whether the linear form of the least square regression was limiting, we fit four additional models with nonlinear capacities on the same 17 features (plus 18 interaction columns for the first) with \texttt{scikit-learn}:
+To test whether the linear form of the least squares regression was limiting, we fit four additional models with nonlinear capacities on the same 17 features (plus 18 interaction columns for the first) with \texttt{scikit-learn}:
 OLS with weekday interactions (each weekday indicator multiplied by the spring-term flag, weeks into term and the break flag);
 Poisson regression with a log link, which respects the count nature of $y_t$;
 a random forest \cite{breiman2001random};
@@ -74,7 +74,7 @@ The tree models are run once with fixed, hand-chosen settings and once tuned on 
 \emph{Explainable AI methods.}
 We explain the feature regression in four ways.
 The \emph{standardized effect} $\hat\beta_j\,\mathrm{sd}(x_j)$ is the change in forecast per training standard deviation of feature $j$.
-\emph{SHAP} values attribute each forecast to features using Shapley values; for a linear model with independent features they are exact and cheap,
+\emph{SHAP} values attribute each forecast to features using Shapley values; for a linear model, interventional SHAP values, which ignore dependence between features, are exact and cheap,
 \begin{equation}
   s_{t,j} = \hat\beta_j\,(x_{t,j} - \bar{x}_j), \qquad \yhat_t = \mathbb{E}[\yhat] + \sum_j s_{t,j},
   \label{eq:shap}

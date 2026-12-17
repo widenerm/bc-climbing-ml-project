@@ -9,7 +9,7 @@ These gains did not carry over to the Fall 2026 test term.
 
 \emph{Limitations.}
 The test term was a new regime: weekday visits fell 12\% below the previous fall, and the wall closed on weekends except for one competition Saturday.
-No model was distinguishable from the training mean, ARIMA had the lowest error and a third of the regression's bias, and the term says almost nothing about weekend forecasts.
+No model clearly beat even the training mean (its paired intervals against each model span zero), ARIMA had the lowest error and a third of the regression's bias, and the term says almost nothing about weekend forecasts.
 The data are also small: 656 open days, after we dropped 2022--23 for a better validation MAE.
 Many differences, including the regression's edge over ARIMA, are within bootstrap noise, and the bootstrap ignores serial correlation.
 A single validation year decided every choice, and the competition effect in that run rests on one training event.
