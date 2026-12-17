@@ -38,17 +38,17 @@ Our main model is ordinary least squares on calendar and lagged-count features,
   \label{eq:ols}
 \end{equation}
 We solve the normal equations $X^\top X\hat\beta = X^\top y$ by Gaussian elimination with partial pivoting, written from scratch; there is no weighting and no regularization.
-The features (listed with their coefficients in \cref{tab:coef}) are:
+The features (with coefficients in \cref{tab:coef}) are:
 indicators for Tuesday through Sunday, with Monday as the reference day;
 an academic-break indicator from the university catalog;
 four term features (a spring-term flag, weeks since the term's first class day, and flags for the first and the last seven days of the term, the latter approximating finals), on term dates derived from the catalog's breaks;
 a competition-day flag from the wall calendar;
 visits seven days earlier and 364 days earlier (the same weekday one week and 52 weeks back), each paired with an indicator that is 1 when that date has no record;
 and the mean of the previous five open days.
-The 7- and 364-day lags read exactly that earlier date; when that date was closed or out of range, the lag is 0 and the indicator absorbs the gap, with no imputation; the five-day average uses the five previous open days and can span a break or the summer.
-In training, visits average 26.4 a day in a term's first four weeks and 14.2 from week 16 on.
-Two fixed rules keep the fit stable, though neither fired in either fit: a break type gets its own indicator only with at least five open training days (the wall is closed for most breaks), and a feature constant in training is dropped, since it cannot be separated from the intercept.
-The first five training days have no five-day average and are left out of the fit.
+The 7- and 364-day lags read exactly that earlier date; when that date was closed or out of range, the lag is 0 and the indicator absorbs the gap; the five-day average uses the five previous open days and can span a break or the summer.
+Training visits average 26.4 a day in a term's first four weeks and 14.2 from week 16.
+Two fixed rules keep the fit stable, though neither fired: a break type gets its own indicator only with at least five open training days, and a feature constant in training is dropped, since it cannot be separated from the intercept.
+The first five training days lack a five-day average and are left out.
 
 
 \paragraph{Seasonal ARIMA.}
