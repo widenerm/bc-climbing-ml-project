@@ -67,4 +67,5 @@ The logs and sessions CSVs contain names, so they are not in the repo; ask the t
 | `report/` (LaTeX sources) | Whole team; the report's Contributions section says who wrote each section |
 
 **AI Disclosure**
+
 Claude (Anthropic) was used for testing, debugging, version control, and suggesting prose in the report; team members verified all AI-assisted code, results and text.
