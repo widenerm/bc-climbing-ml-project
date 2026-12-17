@@ -52,3 +52,16 @@ The logs and sessions CSVs contain names, so they are not in the repo; ask the t
 **Sources**
 - [Climbing wall calendar](https://calendar.google.com/calendar/ical/c_1e111c7c4da9d62ae02ce91e4849e9d27c60ea7f49314d269efeb893045586d1%40group.calendar.google.com/public/basic.ics) and [recreation center hours calendar](https://calendar.google.com/calendar/ical/c_66067820d8c4a84134a07dfe68dac2880eb09e9c456d40cd2bfe8425daa37c7f%40group.calendar.google.com/public/basic.ics), both embedded on [BC Campus Recreation – Hours](https://www.bc.edu/bc-web/offices/rec/about/hours.html)
 - [BC academic calendar](https://calendar.google.com/calendar/ical/bc.edu_s713lgtah4c7vkh0rgmct642gg%40group.calendar.google.com/public/basic.ics), linked from the [Registrar](https://www.bc.edu/bc-web/offices/student-services/registrar/academic-calendar.html)
+
+**Who is responsible for which files**
+
+| Files | Responsible |
+|---|---|
+| `data/cleaning-scripts/`, `data/daily_counts.csv`, `data/competitions.csv`, `data/{train,validation,test}.csv` | Halit Ozgur |
+| `data/terms.csv` | Michael Tran |
+| `model.py` | Michael Tran (feature regression), Michael Widener (constant and day-of-week baselines), Julie Compston (SHAP, permutation and drop-column importance), Halit Ozgur (competition-day and first-week features, dropping features constant in training) |
+| `arima.py` | Julie Compston |
+| `explainability_results.md`, `shap-plots/` | Julie Compston |
+| `results.md` | Whole team |
+| `requirements.txt`, `report/experiments.py`, `report/experiment_results.md`, `report/figures/` | Michael Widener |
+| `report/` (LaTeX sources) | Whole team; the report's Contributions section says who wrote each section |
