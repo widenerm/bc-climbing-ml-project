@@ -10,6 +10,8 @@ python3 arima.py   # seasonal ARIMA on the visit series alone
 
 `model.py` writes [explainability_results.md](explainability_results.md) and the plots in `shap-plots/`; see [results.md](results.md) for all scores.
 
+The final report is in `report/` (CVPR 2026 LaTeX template; `main.tex`, or upload the folder to Overleaf). `python3 report/experiments.py` reproduces its extra numbers and figures (bootstrap intervals, feature ablation, flexible models, error analysis) in `report/experiment_results.md` and `report/figures/`.
+
 `data/train.csv` contains 2023–24 and 2024–25, `data/validation.csv` contains 2025–26, and `data/test.csv` contains fall 2026 (2026-08-31 to 2026-12-06, the last fully logged day). Each split covers the academic year, from the first day of fall classes to the last spring exam (no summer). 2022–23 is left out because no wall calendar covers it, so its open days could only be guessed, and training without it scored better on validation (see [results.md](results.md)). Each row has:
 
 - `date`, `academic_year` and `recorded_checkins`: dated log entries with a check-in or check-out time. Zero-visit dates are kept.

@@ -1,0 +1,316 @@
+\section{Experiments}
+\label{sec:experiments}
+
+\subsection{Data, preprocessing, and splits.}
+\label{sec:data}
+
+The logs record single visits, but we forecast daily totals, so we build the target in three steps, one script each.
+
+\emph{The logs.}
+The wall keeps a sign-in log for each academic year (Excel workbooks), in which each row is one visit with a date, a name, and check-in and check-out times.
+Because of privacy obligations related to climber names, the raw logs are excluded from the repository.
+
+\emph{Step 1: merge the logs.}
+The columns change from year to year, so \texttt{combine\_wall\_use\_logs.py} maps every log onto the same columns and writes one private file of 18{,}203 rows.
+Some rows have no usable date, or one outside the period their log covers.
+The next step removes them, because guessing the correct date could add a visit to the wrong day.
+
+\emph{Step 2: count visits per day.}
+\texttt{build\_data.py} counts a row as a visit if its date falls in the period its log covers and it has a check-in or check-out time.
+One time is enough to show that someone came; requiring both would lose 646 visits with no check-out time.
+This rule removes 57 rows for their date and 71 with no time, leaving 18{,}075 visits.
+
+The script then writes only each date and its count, dropping names and times.
+Dates with no visits get a count of 0, giving 1{,}562 consecutive days from 29 August 2022 to 7 December 2026.
+Our target, \emph{recorded check-ins}, is therefore a count of log entries, not a head count: a visitor who was never logged is invisible to us.
+
+\emph{Step 3: choose the dates and label them open or closed.}
+After step 2, 615 days have a count of 0, and the logs do not indicate whether the wall was closed on a given day or open with nobody showing up.
+\texttt{build\_calendar\_cleaned.py} decides this from published calendars, never from the counts.
+Using the counts would select on the outcome: an earlier version of our data kept break days only if they had visits, which hid the quiet ones from the models.
+
+We first remove summer, when the wall opens mostly by request, and keep the first day of fall classes through the last spring exam.
+For these days, our main sources are the wall's own calendar and the recreation center's, which shows when the whole building is closed.
+Both begin on 24 August 2023, so they do not cover 2022--23.
+
+We tried to label 2022--23 from breaks and holidays in the university's academic calendar and catalogs and from the home football schedule, assuming that the wall closed as it did in 2023--24.
+These labels were all educated guesses, and the feature regression scored worse on validation with that year than without it (MAE 6.18 against 6.10; see \texttt{results.md} in the repository), so we dropped it.
+
+The academic calendar still decides the 17 later days on which the wall's calendars are silent (4--15 January 2024, 7 December 2025 and 8--11 September 2026).
+It marks 12 closed, all in winter break, and 5 open, and we flag all 17 as uncertain.
+The wall and recreation-center calendars supply the other 213 closed days.
+
+The Fall 2026 test term ends on 6 December, the last fully logged day, leaving 881 days in total.
+Open days with zero visits stay in (6 in training, 5 in validation), and the 9 closed days with logged visits stay out.
+
+\emph{The final split.}
+Of the 881 days, 656 are open, with 14{,}603 visits; models train and score on these only.
+\cref{fig:series} shows the series and \cref{tab:data} the training, validation and test sets.
+Every model is fitted on train and scored on validation; all decisions, including the choice of final model, the features and the exclusion of 2022--23, were made on this run.
+A random split that disregarded temporal structure would place a test day between two training days whose counts feed its lag features, and would overstate accuracy.
+
+\begin{table}[!h]
+  \centering
+  \small
+  \setlength{\tabcolsep}{5pt}
+  \begin{tabular}{@{}lccc@{}}
+    \toprule
+     & Train & Validation & Test \\
+    \midrule
+    Academic years & 2023--25 & 2025--26 & Fall 2026 \\
+    Calendar dates & 522 & 261 & 98 \\
+    Open days & 403 & 187 & 66 \\
+    \quad of which weekend days & 98 & 37 & 1 \\
+    \quad of which zero visits & 6 & 5 & 0 \\
+    Mean visits, open weekdays & 24.0 & 27.3 & 21.7 \\
+    \bottomrule
+  \end{tabular}
+  \caption{The chronological splits. The test run trains on train $\cup$ validation (590 open days).}
+  \label{tab:data}
+\end{table}
+
+\subsection{Baselines.}
+The \emph{constant} baseline predicts the mean of $y_t$ over $\mathcal{T}$.
+The \emph{day-of-week} baseline predicts the training mean of the target date's weekday.
+The constant baseline is OLS with an intercept only, and the weekday means are OLS on seven one-hot weekday indicators, whose Gram matrix $X^\top X$ is diagonal, so each coefficient is solved separately and equals that weekday's mean.
+The day-of-week baseline is the bar a useful model must clear, since the weekly cycle is the strongest pattern in the data.
+
+\subsection{Metrics and hyperparameters}
+\label{sec:hyper}
+
+\emph{Metrics.}
+We report MAE (the primary metric, in visits per open day), RMSE (to expose large misses) and mean signed error (forecast minus actual, to expose bias).
+To show how uncertain a difference between two models is, we give 95\% paired-bootstrap intervals for the difference in MAE, resampling target days with replacement 5{,}000 times.
+The resampling treats days as independent; serial correlation means the true intervals are somewhat wider.
+
+\emph{Hyperparameters.}
+The feature regression is not tuned; its windows and thresholds were set by hand.
+ARIMA orders are selected through a 90-day validation window within the training set, then refitted on all training observations. The selected orders are $(2,0,1)\times(0,1,1)_7$ for validation and $(1,0,1)\times(0,1,1)_7$ for testing. Poisson regression uses an $\ell_2$ penalty of $10^{-3}$. Random forest and gradient boosting run once with fixed settings (forest: 500 trees, $\geq$5 days per leaf; boosting: depth 3, rate 0.05, 300 rounds, $\geq$20 days per leaf) and once tuned over 24 and 48 grid settings, fit on 2023--24 and scored on 2024--25. All random seeds are zero.
+
+\subsection{Main comparison}
+\label{sec:results}
+
+\begin{table*}[t]
+  \centering
+  \small
+  \setlength{\tabcolsep}{3.6pt}
+  \begin{tabular}{@{}l cccc c cccc@{}}
+    \toprule
+    & \multicolumn{4}{c}{Validation (2025--26, 187 days)} && \multicolumn{4}{c}{Test (fall 2026, 66 days)} \\
+    \cmidrule{2-5}\cmidrule{7-10}
+    Model & MAE & RMSE & Bias & $\Delta$MAE vs.\ weekday [95\% CI] && MAE & RMSE & Bias & $\Delta$MAE vs.\ weekday [95\% CI] \\
+    \midrule
+    Constant & 9.91 & 12.20 & $-3.21$ & $+2.34$ [$+1.65$, $+3.05$] && 6.15 & 7.95 & $+0.41$ & $-0.38$ [$-1.30$, $+0.47$] \\
+    Day of week & 7.57 & 9.79 & $-2.55$ & -- && 6.53 & 8.57 & $+3.02$ & -- \\
+    Seasonal ARIMA & 6.37 & 8.63 & $+0.55$ & $-1.20$ [$-1.88$, $-0.50$] && \textbf{6.00} & 7.96 & $+1.00$ & $-0.53$ [$-1.47$, $+0.41$] \\
+    Feature regression & \textbf{6.10} & \textbf{7.91} & $+0.43$ & $-1.47$ [$-2.18$, $-0.77$] && 6.23 & \textbf{7.85} & $+3.08$ & $-0.30$ [$-1.22$, $+0.56$] \\
+    \bottomrule
+  \end{tabular}
+  \caption{Forecast error in visits per open day. Bias is the mean of forecast minus actual. The interval is a 95\% paired bootstrap over target days for the model's MAE minus the day-of-week baseline's; negative is better.}
+  \label{tab:main}
+\end{table*}
+
+\cref{tab:main} gives the main result.
+On validation the feature regression has the lowest MAE and RMSE: 19\% less error than the day-of-week baseline and 38\% less than the constant, with bootstrap intervals well clear of zero.
+The seasonal ARIMA, which sees no calendar information, also clearly beats both baselines (16\% below day of week).
+The regression's edge over ARIMA (0.27 visits) is not distinguishable from noise: the paired interval for ARIMA minus regression is $[-0.36, +0.95]$.
+Outside the two competition days the two are tied (MAE 6.13 for the regression and 6.11 for ARIMA over the other 185 days), so the regression's lead on validation comes from knowing the competition calendar.
+Both models track the weekly rhythm closely through the validation year (\cref{fig:forecasts}).
+
+In our test results, all four models land between 6.00 and 6.53, and every bootstrap interval contains zero: on 66 days the test set cannot separate them.
+Fall 2026 lost its weekends, which are the low days, but weekday visits also fell (\cref{tab:data}), and the training mean of 22.3 happens to sit near the new weekday level of 21.7.
+The day-of-week baseline and the regression both over-forecast by about 3 visits a day, while ARIMA's bias is 1.0.
+We kept the regression as our model because it won on validation; choosing ARIMA now because of its test score would be selecting on the test set.
+\cref{sec:failures} examines why the regression's lead disappears.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/validation_forecasts.pdf}
+  \caption{Validation year (2025--26): actual check-ins (dots) and one-day-ahead forecasts. Lines break across closures longer than a week.}
+  \label{fig:forecasts}
+\end{figure*}
+
+\subsection{Ablation: which features matter}
+\label{sec:ablation}
+
+\begin{table}[t]
+  \centering
+  \small
+  \setlength{\tabcolsep}{4pt}
+  \resizebox{\columnwidth}{!}{\begin{tabular}{@{}lccc@{}}
+    \toprule
+    Dropped group & Val.\ MAE & Change [95\% CI] & Test MAE \\
+    \midrule
+    None (full model) & 6.10 & -- & 6.23 \\
+    Break flag & 6.11 & $+0.00$ [$-0.07$, $+0.06$] & 6.30 \\
+    Term features (all four) & 6.43 & $+0.32$ [$+0.01$, $+0.63$] & 6.48 \\
+    \quad First week only & 6.10 & $-0.00$ [$-0.21$, $+0.20$] & 6.32 \\
+    \quad Last week only & 6.12 & $+0.01$ [$-0.02$, $+0.05$] & 6.23 \\
+    Competition day & 6.36 & $+0.26$ [$-0.00$, $+0.64$] & 6.49 \\
+    7-day lag & 6.28 & $+0.18$ [$+0.00$, $+0.35$] & 6.60 \\
+    364-day lag & 6.14 & $+0.03$ [$-0.24$, $+0.31$] & 5.82 \\
+    5-day average & 6.27 & $+0.17$ [$+0.01$, $+0.33$] & 6.16 \\
+    \bottomrule
+  \end{tabular}}
+  \caption{Feature-group ablation: the regression is refitted without each group. The interval is for validation MAE minus the full model's. Test MAE is shown for completeness only; no decision used it. Lag groups include their no-record flags.}
+  \label{tab:ablation}
+\end{table}
+
+\cref{tab:ablation} refits the regression without one feature group at a time.
+On validation no removal helps.
+Removing the term features as a group (+0.32) or the five-day average (+0.17) raises validation MAE with an interval that excludes zero.
+Removing the 7-day lag (+0.18) or the competition flag (+0.26) gives intervals whose lower end rounds to zero, so these are borderline; only two validation days are competitions.
+The individual first-week and last-week flags, the break flag and the 364-day lag make no measurable difference once the rest of the model is present (\cref{sec:xai} discusses why).
+The 364-day lag is learned from 2024--25 alone, as 2023--24 has no prior year.
+On test, dropping the 364-day lag lowers MAE to 5.82, consistent with last year's counts carrying the busier 2025 level into a quieter term (\cref{sec:failures}); we report this but did not act on it, as validation did not.
+
+\subsection{Do more flexible models help?}
+\label{sec:flexible}
+
+\begin{table}[t]
+  \centering
+  \small
+  \setlength{\tabcolsep}{4pt}
+  \resizebox{\columnwidth}{!}{\begin{tabular}{@{}lccc@{}}
+    \toprule
+    Model (same features) & MAE & RMSE & vs.\ OLS [95\% CI] \\
+    \midrule
+    OLS (feature regression) & \textbf{6.10} & \textbf{7.91} & -- \\
+    Poisson regression & 6.12 & 7.93 & $+0.02$ [$-0.17$, $+0.20$] \\
+    OLS + weekday interactions & 6.22 & 7.99 & $+0.12$ [$-0.16$, $+0.39$] \\
+    Random forest, fixed & 6.53 & 8.50 & $+0.43$ [$-0.08$, $+0.98$] \\
+    Random forest, tuned & 6.69 & 8.60 & $+0.59$ [$+0.07$, $+1.14$] \\
+    Grad.\ boosting, fixed & 6.73 & 8.52 & $+0.62$ [$+0.05$, $+1.21$] \\
+    Grad.\ boosting, tuned & 6.52 & 8.32 & $+0.42$ [$-0.04$, $+0.92$] \\
+    \bottomrule
+  \end{tabular}}
+  \caption{More flexible learners, validation only (trained on the same 398 days). Positive differences mean worse than OLS. These models were never run on test.}
+  \label{tab:flexible}
+\end{table}
+
+\cref{tab:flexible} displays a controlled comparison with flexible models that have nonlinear capacities, which use the same features, training days, and target days. Despite the expansion beyond the linear OLS model, none of these candidates beat the performance of OLS. 
+Poisson regression and weekday interactions are indistinguishable from it, and every tree model has higher error, two of them with intervals that exclude zero.
+On the inner split (fit 2023--24, score 2024--25) the tuned random forest (MAE 7.54) and gradient boosting (7.75) both beat OLS (7.93), yet on 2025--26 both lose.
+Two explanations fit this.
+Each tuned inner score is the best of 24 or 48 settings and so is optimistic, while OLS was not tuned.
+And with roughly 400 days, the trees' extra flexibility may fit patterns of one year that do not recur in the next, in line with the bias--variance trade-off and with forecasting competitions in which simple statistical methods were hard to beat.
+
+\subsection{What the model learned}
+\label{sec:xai}
+
+\begin{table*}[t]
+  \centering
+  \small
+  \setlength{\tabcolsep}{6pt}
+  \begin{tabular}{@{}lrr rrrr@{}}
+    \toprule
+    & \multicolumn{2}{c}{Coefficient (visits)} & \multicolumn{4}{c}{Explanations, validation fit (visits)} \\
+    \cmidrule(lr){2-3}\cmidrule(l){4-7}
+    Feature & Validation fit & Test fit & Std.\ effect & Mean $|$SHAP$|$ & Permutation & Drop-column \\
+    \midrule
+    Intercept (all features zero) & 12.67 & 13.72 & -- & -- & -- & -- \\
+    \midrule
+    Wednesday & 9.10 & 7.71 & $+3.28$ & 2.44 & 1.07 & 0.04 \\
+    Visits 364 days earlier (per visit) & 0.14 & 0.12 & $+1.63$ & 2.19 & 0.34 & 0.07 \\
+    Visits 7 days earlier (per visit) & 0.17 & 0.19 & $+2.12$ & 2.08 & 0.88 & 0.18 \\
+    Sunday & $-9.62$ & $-11.60$ & $-3.32$ & 1.96 & 1.16 & 0.69 \\
+    Previous 5-day average (per visit) & 0.21 & 0.21 & $+1.16$ & 1.20 & 0.31 & 0.17 \\
+    No record 7 days earlier & 3.02 & 3.65 & $+1.14$ & 0.96 & 0.14 & 0.13 \\
+    First 7 days of term & 8.13 & 5.86 & $+1.73$ & 0.86 & 0.20 & 0.00 \\
+    Saturday & $-4.36$ & $-6.17$ & $-1.35$ & 0.84 & 0.23 & 0.21 \\
+    Weeks into term (per week) & $-0.17$ & $-0.27$ & $-0.83$ & 0.75 & 0.22 & 0.12 \\
+    Competition day & 23.43 & 26.90 & $+1.17$ & 0.31 & 0.45 & 0.26 \\
+    Spring term & 0.60 & 1.56 & $+0.30$ & 0.30 & 0.04 & 0.03 \\
+    No record 364 days earlier & 0.54 & 0.47 & $+0.27$ & 0.29 & 0.01 & 0.00 \\
+    Academic break & $-6.01$ & $-5.42$ & $-0.79$ & 0.14 & $-0.02$ & 0.00 \\
+    Thursday & 0.46 & $-0.13$ & $+0.17$ & 0.12 & 0.03 & 0.00 \\
+    Last 7 days of term & $-1.18$ & $-0.94$ & $-0.27$ & 0.12 & 0.04 & 0.01 \\
+    Tuesday & 0.07 & $-0.54$ & $+0.03$ & 0.02 & 0.00 & 0.00 \\
+    Friday & 0.06 & $-0.77$ & $+0.02$ & 0.01 & 0.00 & 0.00 \\
+    \bottomrule
+  \end{tabular}
+  \caption{The feature regression. Coefficients are from the validation fit (398 training days) and the test fit (585); Monday is the reference weekday. The explanation columns are for the validation fit on its 187 target days, sorted by mean $|$SHAP$|$; Permutation and Drop-column are the rise in validation MAE when the feature is shuffled, or removed and the model refitted (values that round to $-0.00$ are shown as 0.00).}
+  \label{tab:coef}
+\end{table*}
+
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/shap_beeswarm_val.pdf}
+  \caption{SHAP values for every validation day (validation fit). Each dot is one day; color is the feature's value. The two overlapping points near $+23$ in the bottom row are the two validation competitions; the competition flag is folded into that row.}
+  \label{fig:beeswarm}
+\end{figure}
+
+\cref{tab:coef} and \cref{fig:beeswarm} describe the fitted regression.
+SHAP and standardized effects rank Wednesday, Sunday and the 7- and 364-day lags highest; drop-column importance shows that other features can absorb much of their effect when one is removed.
+We checked each pattern against what we knew about the wall before modelling.
+
+\emph{Climbing Club night.} Wednesdays (the meeting day of the climbing club) average 32.7 training visits against 21.4--22.2 on other weekdays, and the Wednesday premium appears in every term (from $+6.5$ to $+15.9$ visits).
+Wednesday is the model's top feature by mean $|$SHAP$|$; by \cref{eq:shap} a Wednesday receives $9.10 \times (1 - 0.153) = +7.7$ visits relative to the average training day, since 15.3\% of training days are Wednesdays.
+Its drop-column cost is small (0.04) because the 7-day lag also carries the weekly pattern, while its permutation cost is large (1.07): shuffling the Wednesday flag breaks the model, removing and refitting does not.
+\emph{Sundays} are the one weekday effect nothing else can replace (drop-column cost 0.69).
+
+\emph{Term start and finals.} The first open day of a term averages about 43 visits in training, and the first week is clearly busier than the rest of the term, which the $+8.13$ coefficient captures.
+Yet dropping the flag leaves validation MAE unchanged: first-week days are a subset of the days with no record a week earlier (all 19 first-week days in the fit are), so after refitting, the no-record flag and the intercept largely absorb the effect.
+The last week of term is quiet (12.4 visits on average in validation), but its flag gets only $-1.18$ and removing it changes nothing measurable; weeks into term and the five-day average may already follow the end-of-term decline.
+
+\emph{Competitions.} In the validation fit the $+23.4$ coefficient rests on a single training competition (12 April 2025).
+It still transferred: the two validation competitions (44 and 45 visits) were forecast with MAE 3.8, against 30.1 for ARIMA, which cannot know an event is scheduled.
+Its mean $|$SHAP$|$ is small only because competitions are rare.
+
+\emph{Last year's visits.} The 364-day lag has the second-largest mean $|$SHAP$|$ but a drop-column cost of only 0.07: removed and refitted, the model loses little, as the 7-day lag and the other features partly stand in.
+Permutation importance cannot benefit from such substitution, since it breaks a feature without refitting, and it also creates feature combinations never seen in training; it exceeds drop-column importance for most features here.
+
+\subsection{Where the models fail}
+\label{sec:failures}
+
+\begin{table*}[t]
+  \centering
+  \small
+  \setlength{\tabcolsep}{8pt}
+  \begin{tabular}{@{}lrrccc@{}}
+    \toprule
+    Group & Days & Mean count & Day of week & Seasonal ARIMA & Feature regression \\
+    \midrule
+    \multicolumn{6}{@{}l}{\emph{Validation}} \\
+    Mon--Fri & 150 & 27.3 & 7.56 ($-3.3$) & 6.30 ($+0.4$) & 6.11 ($-0.3$) \\
+    Sat--Sun & 37 & 13.1 & 7.61 ($+0.3$) & 6.67 ($+1.2$) & 6.09 ($+3.4$) \\
+    \quad Sundays & 17 & 6.2 & 4.62 ($+3.8$) & 2.92 ($+1.7$) & 4.93 ($+4.9$) \\
+    First week of term & 12 & 30.7 & 9.94 ($-8.5$) & 10.43 ($-2.6$) & 10.21 ($+3.9$) \\
+    Last week of term & 9 & 12.4 & 7.38 ($+7.4$) & 4.16 ($+1.5$) & 3.00 ($+2.8$) \\
+    Competition days & 2 & 44.5 & 28.10 ($-28.1$) & 30.14 ($-30.1$) & 3.76 ($-3.8$) \\
+    Open, 0--1 visits & 7 & 0.3 & 13.30 ($+13.3$) & 11.12 ($+11.1$) & 13.47 ($+13.5$) \\
+    \midrule
+    \multicolumn{6}{@{}l}{\emph{Test}} \\
+    Mon--Fri & 65 & 21.7 & 6.34 ($+3.4$) & 5.71 ($+1.4$) & 6.29 ($+3.1$) \\
+    \quad Wednesdays & 13 & 26.8 & 7.48 ($+6.7$) & 4.64 ($+3.5$) & 7.08 ($+6.9$) \\
+    Competition (Sat) & 1 & 36.0 & 18.78 ($-18.8$) & 25.31 ($-25.3$) & 2.39 ($+2.4$) \\
+    \bottomrule
+  \end{tabular}
+  \caption{MAE by group, with the mean signed error (forecast minus actual) in parentheses.}
+  \label{tab:groups}
+\end{table*}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/mae_by_weekday.pdf}
+  \caption{Validation MAE by weekday. The regression is best on Monday through Thursday and Saturday; ARIMA is best on Fridays and Sundays.}
+  \label{fig:weekday}
+\end{figure}
+
+\cref{tab:groups} and \cref{fig:weekday} break the errors down.
+Three failures stand out.
+
+\emph{Open days with almost no visits.}
+Seven validation days marked open have 0 or 1 logged visits, and every model misses them by 11--13 visits; two of them are among the regression's five worst validation errors (Friday 3 October 2025 and Saturday 13 September 2025, both 0 visits).
+These are probably unlisted closures or days nobody logged, which no forecaster can see in advance.
+
+\emph{Term starts and quiet Sundays.}
+All models miss the first week of term by about 10 visits, probably because the size of the surge varies from term to term.
+On Sundays the regression over-forecasts by 4.9 visits: validation Sundays averaged 6.2 visits against 10.1 in training, and ARIMA, whose seasonal difference ties each forecast to the same weekday one week earlier, adapted better.
+
+\emph{Level shift in Fall 2026.}
+Weekday visits in Fall 2026 averaged 21.7, against 24.6 in Fall 2025 and 25.1 across the weekdays the test-run model was trained on, and the regression over-forecast by 3.1 visits a day.
+Averaging each feature's SHAP value (\cref{eq:shap}) over the test days splits this bias into parts.
+Two parts reflect the missing weekends: the negative Sunday and Saturday effects drop out ($+1.4$ and $+0.6$), which would be harmless if the weekday level were right.
+The parts that show the weekday level is wrong are the 364-day lag, which adds $+1.1$ because the same weeks of fall 2025 were busier, and the recent-level features (7-day lag and five-day average), which pull the forecast down by only 0.4. ARIMA, which updates its state with every new observation, has about a third of the regression's bias.

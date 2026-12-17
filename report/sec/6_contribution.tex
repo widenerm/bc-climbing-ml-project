@@ -1,0 +1,22 @@
+\section*{Contributions}
+\label{sec:contrib}
+
+{\raggedright
+Code, data and scripts: \url{https://github.com/widenerm/bc-climbing-ml-project}.
+Code contributions follow the repository's commit history.
+
+\begin{itemize}[leftmargin=*]
+  \item \textbf{Julie Compston}: Incorporate explainability methods for the feature regression model (SHAP, permutation importance, drop-column importance, standardized effects); produced the SHAP plots for validation and test data; the seasonal ARIMA model (\texttt{arima.py}); the results files. Drafting and revising proposal, checkpoint, and presentation documents.
+  \item \textbf{Halit Ozgur}: the data pipeline (\texttt{data/cleaning-scripts/}): combining the sign-in logs, building the daily counts, and labeling open and closed days from the calendars; the academic-break columns; the rule that drops features constant in training; the first-week-of-term and competition-day features; the final train/validation/test split. Revising proposal, checkpoint, and presentation documents.
+  \item \textbf{Michael Tran}: the feature regression in \texttt{model.py} (OLS solved from scratch), built in two experiments, each checked by a drop-one-group ablation: first the break flags, the 364-day lag with its no-record flag and the five-day average; then the spring-term, weeks-into-term and last-week features, the term dates (\texttt{data/terms.csv}) and the 7-day lag. Revising proposal, checkpoint, and presentation documents.
+  \item \textbf{Michael Widener}: the constant and day-of-week baselines; integrating the team's branches into \texttt{main}; the requirements file and saving of SHAP outputs; the experiments for this report (\texttt{report/experiments.py}: bootstrap intervals, ablation, flexible learners, failure analysis and figures). Drafting and revising proposal, checkpoint, and presentation documents.
+\end{itemize}
+
+Report sections, by who drafted or revised them:
+\begin{itemize}[leftmargin=*]
+  \item \textbf{Michael Widener}: the introduction and conclusion; the baselines, metrics, main comparison, flexible-model comparison and failure analysis in the experiments.
+  \item \textbf{Halit Ozgur}: the problem setup and evaluation protocol in the method; the data, preprocessing and splits; the limitations in the conclusion.
+  \item \textbf{Julie Compston}: the abstract and related work; the seasonal ARIMA and explainability methods, and what the model learned; the future work in the conclusion.
+  \item \textbf{Michael Tran}: the feature regression in the method; the hyperparameters; the ablation.
+\end{itemize}
+}
