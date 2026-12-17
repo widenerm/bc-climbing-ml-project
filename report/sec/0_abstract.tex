@@ -1,10 +1,10 @@
 \begin{abstract}
-Daily demand at small campus recreation facilities is noisy and rarely studied.
+Daily demand at campus recreation facilities is noisy and rarely studied.
 We forecast recorded check-ins at the Boston College climbing wall one day ahead, for days on which the wall is open.
-From sign-in logs we build an identity-free daily series whose open and closed days come from published calendars, not from visit counts, and we split it chronologically: two academic years for training, 2025--26 for validation and fall 2026 for testing.
-We compare a training-mean baseline, a day-of-week baseline, a seasonal ARIMA fitted to the series alone, and a least squares regression on calendar features and lagged visits.
+From sign-in logs we build an identity-free daily series whose open and closed days come from published calendars, not from visit counts, and we split it chronologically: Fall 2023 to Spring 2025 for training, Fall 2025 to Spring 2026 for validation and Fall 2026 for testing.
+We compare a training-mean baseline, a day-of-week baseline, a seasonal ARIMA fitted to the data series alone, and a least squares regression on calendar features and lagged visits.
 On the 187 validation days the regression has the lowest mean absolute error (6.10 visits, against 7.57 for the day-of-week baseline and 6.37 for ARIMA); its edge over ARIMA comes from two competition days, and tuned tree ensembles do not improve on it.
 Removing the term features, competition flag, 7-day lag or 5-day average each raises validation error by 0.17--0.32 visits, and SHAP values rank the weekday (above all Wednesday, the climbing club's night) and last week's and last year's visits highest.
-On the 66-day fall 2026 test set, weekday visits were 12\% below the previous fall and no model reliably beat the training mean; the regression over-forecast by 3.1 visits a day, ARIMA by 1.0.
+On the 66-day Fall 2026 test set, weekday visits were 12\% below Fall 2025 and feature regression performed worse than the training mean and ARIMA, though the mean average errors all fell within 0.25 visits.
 Unlogged closures and unlisted events appear to cause the largest errors.
 \end{abstract}
